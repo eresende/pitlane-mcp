@@ -6,12 +6,13 @@ here before tagging, then use the same text for the GitHub release description.
 
 ## Upcoming release
 
-- [v0.17.1](v0.17.1.md) — prepared; not published at the time of this archive.
+- [v0.18.0](v0.18.0.md) — prepared; not published at the time of this archive.
 
 ## Published releases
 
 | Version | Release title | Published (UTC) |
 | --- | --- | --- |
+| [v0.17.1](v0.17.1.md) | v0.17.1 | 2026-10-10 |
 | [v0.17.0](v0.17.0.md) | v0.17.0 | 2026-09-18 |
 | [v0.16.1](v0.16.1.md) | v0.16.1 | 2026-09-15 |
 | [v0.16.0](v0.16.0.md) | v0.16.0 | 2026-09-12 |
