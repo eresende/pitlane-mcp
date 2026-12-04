@@ -79,7 +79,7 @@ tree-sitter-java = "0.23"
 tree-sitter-bash = "0.25"
 # Held at 0.23: 0.24.0 regresses C# error recovery and loses class symbols
 # (tree-sitter/tree-sitter-c-sharp#501, PR #178).
-tree-sitter-c-sharp = "0.23"
+tree-sitter-c-sharp = "0.24"
 tree-sitter-ruby = "0.23"
 notify = "8"
 bincode = { version = "2", features = ["serde"] }
