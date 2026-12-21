@@ -439,6 +439,39 @@ mod tests {
     }
 
     #[test]
+    fn test_newtonsoft_preprocessor_recovery_preserves_symbols() {
+        // tree-sitter-c-sharp#501: 0.24.0 lost both classes in this file.
+        // Newtonsoft.Json commit 21053ff71bd8c18a684d07c9f7e5a2a1784ec104,
+        // Src/Newtonsoft.Json/Serialization/JsonSerializerInternalReader.cs.
+        // The fixture retains its upstream MIT license and copyright notice.
+        let source = include_bytes!("../../tests/fixtures/csharp/JsonSerializerInternalReader.cs");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        assert_eq!(tree.root_node().kind(), "compilation_unit");
+        assert!(!tree.root_node().has_error());
+
+        let symbols = CSharpParser.extract_symbols(source, &tree, Path::new("regression.cs"));
+        for name in ["JsonSerializerInternalReader", "CreatorPropertyContext"] {
+            assert!(symbols
+                .iter()
+                .any(|s| s.name == name && s.kind == SymbolKind::Class));
+        }
+        for name in [
+            "CreateDynamic",
+            "CreateISerializable",
+            "CreateISerializableItem",
+        ] {
+            let qualified = format!("JsonSerializerInternalReader::{name}");
+            assert!(symbols
+                .iter()
+                .any(|s| s.qualified == qualified && s.kind == SymbolKind::Method));
+        }
+    }
+
+    #[test]
     fn test_line_numbers() {
         let source = b"class First {}\n\nclass Second {}";
         let symbols = parse_and_extract(source);
