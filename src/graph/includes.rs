@@ -217,6 +217,7 @@ impl Visibility {
         caller: &Symbol,
         offset: usize,
         matches: &mut Vec<&Symbol>,
+        inherited: &HashSet<String>,
     ) -> bool {
         let mut contexts = self.contexts.borrow_mut();
         let roots = contexts
@@ -242,7 +243,7 @@ impl Visibility {
                     closures[**closure].files.contains(candidate.file.as_ref())
                         && (!is_unit(&candidate.file)
                             || candidate.file.as_ref() == caller.file.as_ref()
-                            || !file_local(candidate))
+                            || (!file_local(candidate) && !inherited.contains(&candidate.id)))
                 })
                 .count();
             if count > 0 {

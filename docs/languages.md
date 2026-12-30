@@ -63,7 +63,27 @@ Symbol search, file outlines and symbol reads report `role` as `declaration`
 or `definition` for C and C++. Other languages report `unknown`. Function
 signatures retain multiline parameters, C++ template prefixes, qualifiers and
 pure virtual specifiers. The trailing semicolon and implementation body are
-omitted. Matching across files requires separate resolution.
+omitted.
+
+The graph links each declaration to a unique matching definition in both
+directions with reference edges. Repeated prototypes keep their own IDs and
+locations. Calls to a linked declaration resolve to the definition. A call
+with only an external or unsupported declaration remains unresolved.
+
+Matching requires the same language, symbol kind and qualified name. For
+functions and methods, the parser compares signature tokens after removing
+comments, parameter names, default expressions and declaration-only modifiers
+such as `virtual`. Return types, parameter types, pointers, references and
+method qualifiers such as `const &` remain significant. Free functions with
+static linkage and symbols in anonymous scopes match only within one file.
+Type forward declarations use the qualified name and kind. Templates,
+complex declarators and C prototypes with unspecified parameters can remain
+unsupported. The matcher does not resolve type aliases or evaluate macros.
+
+Symbol reads expose `declaration_link` as `{"linked":"definition-id"}`,
+`"ambiguous"` for multiple definitions, `"external"` when no compatible
+definition is indexed, or `"unsupported"` when the signature cannot be
+matched safely.
 
 ## C and C++ scope and symbol IDs
 
@@ -90,5 +110,5 @@ type of the same kind can shift subsequent ordinals. Identity is syntactic, so
 different spellings of equivalent C++ types may produce different IDs.
 
 After upgrading, run `ensure_project_ready` or `index_project` to rebuild
-older caches. Schema 9 stores include visibility and requires a fresh index.
+older caches. Schema 9 stores declaration links and include visibility and requires a fresh index.
 Refresh saved C function IDs and C++ IDs from the new index.

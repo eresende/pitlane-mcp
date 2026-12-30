@@ -1,11 +1,14 @@
+mod declarations;
+pub(super) use declarations::match_declarations;
+
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use tree_sitter::{Node, Parser};
 
 use super::{
-    finish_scan, CandidateIndex, DirectReference, EdgeResolution, ScanResult, UnresolvedCall,
-    AMBIGUOUS_CONFIDENCE_CAP,
+    finish_scan, CandidateIndex, DeclarationLink, DirectReference, EdgeResolution, ScanResult,
+    UnresolvedCall, AMBIGUOUS_CONFIDENCE_CAP,
 };
 use crate::index::SymbolIndex;
 use crate::indexer::language::{Language, Symbol, SymbolKind};
@@ -422,6 +425,19 @@ pub(super) fn resolve(
         {
             unresolved.push(reason("virtual_dispatch"));
             continue;
+        }
+        candidates.canonicalize(index, &mut matches);
+        if call && matches.len() == 1 {
+            let unresolved_reason = match candidates.declaration_links.get(&matches[0].id) {
+                Some(DeclarationLink::External) => Some("external_declaration"),
+                Some(DeclarationLink::Unsupported) => Some("unsupported_declaration"),
+                Some(DeclarationLink::Ambiguous) => Some("ambiguous_definition"),
+                _ => None,
+            };
+            if let Some(why) = unresolved_reason {
+                unresolved.push(reason(why));
+                continue;
+            }
         }
         let ambiguous = matches.len() > 1 || incomplete;
         if call && ambiguous {

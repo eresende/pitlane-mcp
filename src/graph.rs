@@ -83,13 +83,39 @@ pub struct NavigationEdge {
     pub resolution: EdgeResolution,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeclarationLink {
+    Linked(SymbolId),
+    Ambiguous,
+    External,
+    Unsupported,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NavigationGraph {
     pub built: bool,
+    pub declaration_links: HashMap<SymbolId, DeclarationLink>,
     pub outgoing: HashMap<String, Vec<NavigationEdge>>,
     pub incoming: HashMap<String, Vec<NavigationEdge>>,
     pub unresolved_calls: HashMap<String, Vec<UnresolvedCall>>,
     pub includes: HashMap<std::path::PathBuf, Vec<Include>>,
+}
+
+impl NavigationGraph {
+    fn add_edge(&mut self, from: &str, edge: NavigationEdge) {
+        self.outgoing
+            .entry(from.to_owned())
+            .or_default()
+            .push(edge.clone());
+        self.incoming
+            .entry(edge.symbol_id)
+            .or_default()
+            .push(NavigationEdge {
+                symbol_id: from.to_owned(),
+                ..edge
+            });
+    }
 }
 
 /// Extract unique identifier tokens from source text.
@@ -147,6 +173,8 @@ fn read_file_source(path: &Path) -> anyhow::Result<String> {
 /// every indexed symbol for each source symbol (O(N²)) with O(1) lookups.
 pub(crate) struct CandidateIndex {
     includes: includes::Visibility,
+    file_local: HashSet<SymbolId>,
+    declaration_links: HashMap<SymbolId, DeclarationLink>,
     by_name: HashMap<(Language, String), Vec<SymbolId>>,
 }
 
@@ -159,8 +187,12 @@ impl CandidateIndex {
                 .or_default()
                 .push(sym.id.clone());
         }
+        let mut file_local = HashSet::new();
+        let declaration_links = cpp::match_declarations(index, &mut file_local);
         Self {
             by_name,
+            file_local,
+            declaration_links,
             includes: includes::Visibility::default(),
         }
     }
@@ -183,7 +215,18 @@ impl CandidateIndex {
     }
 
     fn visible_cpp(&self, caller: &Symbol, offset: usize, matches: &mut Vec<&Symbol>) -> bool {
-        self.includes.filter(caller, offset, matches)
+        self.includes
+            .filter(caller, offset, matches, &self.file_local)
+    }
+
+    fn canonicalize<'a>(&self, index: &'a SymbolIndex, matches: &mut Vec<&'a Symbol>) {
+        let mut seen = HashSet::new();
+        for target in matches.iter_mut() {
+            if let Some(DeclarationLink::Linked(id)) = self.declaration_links.get(&target.id) {
+                *target = &index.symbols[id];
+            }
+        }
+        matches.retain(|target| seen.insert(&target.id));
     }
 
     /// Same-language candidates for `name`, excluding `excluding_id`.
@@ -273,32 +316,46 @@ pub(crate) fn build_navigation_graph_with_source(
             };
             let relation = classify_relation(target, reference.confidence);
 
-            graph
-                .outgoing
-                .entry(sym.id.clone())
-                .or_default()
-                .push(NavigationEdge {
-                    symbol_id: reference.id.clone(),
-                    relation,
-                    evidence: reference.evidence.clone(),
-                    confidence: reference.confidence,
-                    resolution: reference.resolution,
-                });
-            graph
-                .incoming
-                .entry(reference.id)
-                .or_default()
-                .push(NavigationEdge {
-                    symbol_id: sym.id.clone(),
+            graph.add_edge(
+                &sym.id,
+                NavigationEdge {
+                    symbol_id: reference.id,
                     relation,
                     evidence: reference.evidence,
                     confidence: reference.confidence,
                     resolution: reference.resolution,
-                });
+                },
+            );
         }
     }
 
     graph.includes = candidates.includes.into_evidence();
+    for (declaration, link) in &candidates.declaration_links {
+        let DeclarationLink::Linked(definition) = link else {
+            continue;
+        };
+        for (from, to, role) in [
+            (declaration, definition, "definition"),
+            (definition, declaration, "declaration"),
+        ] {
+            let target = &index.symbols[to];
+            let evidence = target.signature.as_deref().unwrap_or(&target.qualified);
+            graph.add_edge(
+                from,
+                NavigationEdge {
+                    symbol_id: to.clone(),
+                    relation: EdgeRelation::References,
+                    evidence: format!(
+                        "matching {role}: {}",
+                        evidence.chars().take(240).collect::<String>()
+                    ),
+                    confidence: 1.0,
+                    resolution: EdgeResolution::Resolved,
+                },
+            );
+        }
+    }
+    graph.declaration_links = candidates.declaration_links;
     for bucket in graph.outgoing.values_mut() {
         normalise_edge_bucket(bucket);
     }
