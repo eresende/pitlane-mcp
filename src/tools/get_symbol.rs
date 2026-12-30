@@ -68,6 +68,7 @@ pub async fn get_symbol(params: GetSymbolParams) -> anyhow::Result<Value> {
                         "id": s.id,
                         "name": s.name,
                         "kind": s.kind.to_string(),
+                        "role": s.role,
                         "signature": s.signature,
                     })
                 })
@@ -86,6 +87,7 @@ pub async fn get_symbol(params: GetSymbolParams) -> anyhow::Result<Value> {
             "name": sym.name,
             "qualified": sym.qualified,
             "kind": sym.kind.to_string(),
+            "role": sym.role,
             "file": sym.file.to_string_lossy().replace('\\', "/"),
             "line_start": sym.line_start,
             "line_end": sym.line_end,
@@ -95,6 +97,9 @@ pub async fn get_symbol(params: GetSymbolParams) -> anyhow::Result<Value> {
             "target_seen": observation.target_seen,
             "content_changed": observation.changed_since_last_read,
         });
+        if let Some(link) = index.graph.declaration_links.get(&sym.id) {
+            response["declaration_link"] = json!(link);
+        }
         if !members.is_empty() {
             response["members"] = json!(members);
             response["members_count"] = json!(members.len());
@@ -183,12 +188,16 @@ pub async fn get_symbol(params: GetSymbolParams) -> anyhow::Result<Value> {
         "name": sym.name,
         "qualified": sym.qualified,
         "kind": sym.kind.to_string(),
+        "role": sym.role,
         "file": sym.file.to_string_lossy().replace('\\', "/"),
         "line_start": sym.line_start,
         "line_end": sym.line_end,
         "source": source_text,
         "signature": sym.signature,
     });
+    if let Some(link) = index.graph.declaration_links.get(&sym.id) {
+        response["declaration_link"] = json!(link);
+    }
     if include_references && !refs.is_empty() {
         response["references"] = json!(refs);
         if references_truncated {
@@ -258,6 +267,54 @@ mod tests {
             .find(|symbol| symbol.name == name)
             .map(|symbol| symbol.id.clone())
             .unwrap_or_else(|| panic!("symbol {name} not found"))
+    }
+
+    #[tokio::test]
+    async fn declaration_links_survive_index_reload_and_symbol_reads() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("api.h"), "int run(int); int external(int);").unwrap();
+        std::fs::write(
+            dir.path().join("api.c"),
+            "int run(int count) { return count; }",
+        )
+        .unwrap();
+        let project = setup_project(&dir).await;
+        let index = load_project_index(&project).unwrap();
+        let run = index
+            .symbols
+            .values()
+            .find(|s| s.name == "run" && s.file.ends_with("api.h"))
+            .unwrap();
+        let target = index
+            .symbols
+            .values()
+            .find(|s| s.name == "run" && s.file.ends_with("api.c"))
+            .unwrap();
+        for signature_only in [false, true] {
+            let result = get_symbol(GetSymbolParams {
+                project: project.clone(),
+                symbol_id: run.id.clone(),
+                include_context: None,
+                signature_only: Some(signature_only),
+                include_references: Some(true),
+            })
+            .await
+            .unwrap();
+            assert_eq!(result["declaration_link"]["linked"], target.id);
+            if !signature_only {
+                assert_eq!(result["references"][0]["id"], target.id);
+            }
+        }
+        let external = get_symbol(GetSymbolParams {
+            project: project.clone(),
+            symbol_id: symbol_id_by_name(&project, "external"),
+            include_context: None,
+            signature_only: None,
+            include_references: None,
+        })
+        .await
+        .unwrap();
+        assert_eq!(external["declaration_link"], "external");
     }
 
     /// signature_only returns the signature field and no source body.

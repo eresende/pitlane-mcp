@@ -1,5 +1,6 @@
 pub mod bash;
 pub mod c;
+mod c_family;
 pub mod compile_commands;
 pub mod cpp;
 pub mod csharp;
@@ -80,7 +81,7 @@ impl Classification {
 }
 
 /// Files larger than this are skipped to avoid memory exhaustion and parser hangs.
-const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB
+pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB
 pub const EXCLUDE_DIRS_ENV_VAR: &str = "PITLANE_EXCLUDE_DIRS";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +227,13 @@ impl Indexer {
         // Phase 3 — insert symbols into the index (sequential: SymbolIndex is &mut).
         let mut index = SymbolIndex::new();
         classification.record(&mut index);
+        index.project_root = root.to_path_buf();
+        index.c_family_files.extend(
+            eligible
+                .iter()
+                .filter(|path| is_c_family_file(path))
+                .cloned(),
+        );
         let file_count = parsed.len();
         let total_symbols: usize = parsed.iter().map(|v| v.len()).sum();
         let insert_tick_interval = ((total_symbols / 20).max(100)).max(1); // every ~5%, min 100
@@ -316,6 +324,9 @@ impl Indexer {
         // Re-parse and insert
         if abs_path.exists() {
             let symbols = self.parse_file_with_classification(&abs_path, root, classification)?;
+            if is_c_family_file(&abs_path) {
+                index.c_family_files.insert(abs_path.clone());
+            }
             for symbol in symbols {
                 index.insert(symbol);
             }
@@ -572,6 +583,16 @@ pub const CUDA_EXTENSIONS: &[&str] = &["cu", "cuh"];
 pub const CPP_EVIDENCE_EXTENSIONS: &[&str] = &[
     "cpp", "cc", "cxx", "hpp", "hxx", "hh", "ipp", "tpp", "inl", "cu", "cuh",
 ];
+
+fn is_c_family_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            C_SOURCE_EXTENSIONS.contains(&ext)
+                || CPP_EVIDENCE_EXTENSIONS.contains(&ext)
+                || C_FAMILY_HEADER_EXTENSIONS.contains(&ext)
+        })
+}
 
 fn has_cpp_evidence<S: AsRef<str>>(present_extensions: impl IntoIterator<Item = S>) -> bool {
     present_extensions

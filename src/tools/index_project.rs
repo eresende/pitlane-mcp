@@ -626,6 +626,17 @@ pub(crate) fn is_index_up_to_date(
         return false;
     }
 
+    if meta.cpp_identity != crate::indexer::cpp::IDENTITY_VERSION
+        && meta.file_mtimes.keys().any(|file| {
+            Path::new(file)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| crate::indexer::CPP_EVIDENCE_EXTENSIONS.contains(&ext))
+        })
+    {
+        return false;
+    }
+
     let database = crate::indexer::compile_commands::Database::load(project_path);
     if database.fingerprint_hex() != meta.compilation_fingerprint
         || database.diagnostics != meta.compilation_diagnostics
@@ -705,9 +716,19 @@ pub fn load_project_index(project: &str) -> anyhow::Result<Arc<SymbolIndex>> {
         .into());
     }
 
+    let meta = crate::index::format::load_meta(&idx_dir.join("meta.json")).ok();
+    if meta
+        .as_ref()
+        .is_some_and(|meta| meta.version != crate::index::format::INDEX_SCHEMA_VERSION)
+    {
+        return Err(ToolError::ProjectNotIndexed {
+            project: project.to_string(),
+        }
+        .into());
+    }
     let mut index = crate::index::format::load_index(&index_path)?;
     // Surface the persisted revision (issue #82); default 0 for pre-revision indexes.
-    if let Ok(meta) = crate::index::format::load_meta(&idx_dir.join("meta.json")) {
+    if let Some(meta) = meta {
         index.revision = meta.revision;
         meta.restore_compilation(&mut index);
     }
@@ -747,6 +768,29 @@ mod tests {
 
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn old_cpp_identity_invalidates_only_projects_with_cpp_evidence() {
+        for (extension, stale) in [
+            ("cpp", true),
+            ("hpp", true),
+            ("cu", true),
+            ("c", false),
+            ("rs", false),
+        ] {
+            let dir = TempDir::new().unwrap();
+            std::fs::write(dir.path().join("api.h"), "void f();").unwrap();
+            std::fs::write(dir.path().join(format!("main.{extension}")), "").unwrap();
+            let mut meta = IndexMeta::new(dir.path());
+            meta.file_mtimes = current_file_mtimes(dir.path(), &[]).unwrap();
+            assert!(is_index_up_to_date(dir.path(), &meta, &[]));
+
+            let mut old = serde_json::to_value(&meta).unwrap();
+            old.as_object_mut().unwrap().remove("cpp_identity");
+            let old = serde_json::from_value(old).unwrap();
+            assert_eq!(is_index_up_to_date(dir.path(), &old, &[]), !stale);
+        }
+    }
 
     /// Helper: index a temp project to disk and return its path string.
     fn setup_project_on_disk(dir: &TempDir) -> String {
@@ -874,6 +918,7 @@ mod tests {
         let rel = Path::new("linked_secret.rs");
         let id = make_symbol_id(rel, "outside_secret", &SymbolKind::Function);
         index.insert(Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: id.clone(),
             name: "outside_secret".to_string(),
             qualified: "outside_secret".to_string(),

@@ -449,3 +449,28 @@ fn compilation_database_is_revision_local() {
         indexer::language::Language::Cpp
     );
 }
+
+#[test]
+fn revision_includes_use_snapshot_for_symbol_free_headers() {
+    let dir = TempDir::new().unwrap();
+    write(&dir, "forward.h", "#include \"different.h\"");
+    let mut snapshot = Snapshot::default();
+    for (path, text) in [
+        (
+            "main.c",
+            "#include \"forward.h\"\nvoid caller(void) { work(); }",
+        ),
+        ("forward.h", "#include \"work.h\""),
+        ("work.h", "static void work(void) {}"),
+    ] {
+        snapshot
+            .insert(path.into(), text.as_bytes().to_vec())
+            .unwrap();
+    }
+    let excludes = Indexer::build_exclude_set(&[]).unwrap();
+    let index = snapshot_index(dir.path(), &mut snapshot, &excludes).unwrap();
+    let caller = index.symbols.values().find(|s| s.name == "caller").unwrap();
+    let edge = &index.graph.outgoing[&caller.id][0];
+    assert_eq!(edge.relation, crate::graph::EdgeRelation::Calls);
+    assert_eq!(index.symbols[&edge.symbol_id].name, "work");
+}

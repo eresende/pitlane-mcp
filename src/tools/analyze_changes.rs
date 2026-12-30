@@ -211,6 +211,7 @@ fn snapshot_index(
         .unwrap_or_default();
     let classification = indexer::Classification::new(database, &files);
     let mut index = SymbolIndex::new();
+    index.project_root = root.to_path_buf();
     classification.record(&mut index);
     for diagnostic in &index.compilation_diagnostics {
         snapshot
@@ -256,15 +257,21 @@ fn snapshot_index(
                 json!({"file": relative, "reason": "parse errors; symbols may be incomplete"}),
             );
         }
+        if matches!(
+            parser.language(),
+            crate::indexer::language::Language::C | crate::indexer::language::Language::Cpp
+        ) {
+            index.c_family_files.insert(absolute.clone());
+        }
         for mut symbol in parser.extract_symbols(source, &tree, relative) {
             symbol.file = Arc::new(absolute.clone());
             index.insert(symbol);
         }
     }
-    index.graph = crate::graph::build_navigation_graph_with_source(&index, |symbol| {
+    index.graph = crate::graph::build_navigation_graph_with_source(&index, |path| {
         let source = snapshot
             .files
-            .get(symbol.file.strip_prefix(root)?)
+            .get(path.strip_prefix(root)?)
             .context("Missing revision source")?;
         Ok(String::from_utf8_lossy(source).into_owned())
     });

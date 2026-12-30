@@ -1,5 +1,5 @@
-use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -10,20 +10,19 @@ use crate::index::SymbolIndex;
 use crate::indexer::language::{Symbol, SymbolId};
 
 /// Current persisted index metadata schema version.
-pub const INDEX_SCHEMA_VERSION: u32 = 7;
+pub const INDEX_SCHEMA_VERSION: u32 = 10;
+// Older indexes begin with the symbol count, which can equal the schema version.
+const INDEX_MAGIC: [u8; 4] = *b"PLIX";
 
 /// Serializable form of index.
 #[derive(Serialize, Deserialize)]
 struct IndexOnDisk {
     symbols: HashMap<SymbolId, Symbol>,
     graph: NavigationGraph,
+    c_family_files: HashSet<PathBuf>,
+    project_root: PathBuf,
     compilation_configurations:
         BTreeMap<std::path::PathBuf, crate::indexer::compile_commands::Configuration>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct LegacyIndexOnDisk {
-    symbols: HashMap<SymbolId, Symbol>,
 }
 
 /// Metadata stored alongside the index
@@ -59,6 +58,9 @@ pub struct IndexMeta {
     pub compilation_diagnostics: Vec<String>,
     #[serde(default)]
     pub compilation_languages: BTreeMap<std::path::PathBuf, bool>,
+    /// C++ extraction rules can change independently of the binary schema.
+    #[serde(default)]
+    pub cpp_identity: u32,
     /// Bounded per-revision change log backing `get_index_changes` (issue #82).
     /// Oldest entries are dropped as new revisions are recorded.
     #[serde(default)]
@@ -77,7 +79,7 @@ pub struct RevisionChange {
     #[serde(default)]
     pub removed: Vec<String>,
     /// Symbol IDs present in both revisions whose defining file was reindexed
-    /// (content may or may not have changed; IDs are file/name/kind based).
+    /// (content may or may not have changed; the occurrence ID is stable).
     #[serde(default)]
     pub modified: Vec<String>,
     /// True if any list was capped and the entry is not exhaustive.
@@ -165,6 +167,7 @@ impl IndexMeta {
             compilation_fingerprint: None,
             compilation_diagnostics: Vec::new(),
             compilation_languages: BTreeMap::new(),
+            cpp_identity: crate::indexer::cpp::IDENTITY_VERSION,
             change_log: Vec::new(),
             repo_profile: RepoProfile::default(),
         }
@@ -199,10 +202,15 @@ pub fn save_index(index: &SymbolIndex, index_path: &Path) -> anyhow::Result<()> 
         symbols: index.symbols.clone(),
         graph: index.graph.clone(),
         compilation_configurations: index.compilation_configurations.clone(),
+        c_family_files: index.c_family_files.clone(),
+        project_root: index.project_root.clone(),
     };
 
-    let encoded = bincode::serde::encode_to_vec(&on_disk, bincode::config::standard())
-        .context("Failed to encode index")?;
+    let encoded = bincode::serde::encode_to_vec(
+        (INDEX_MAGIC, INDEX_SCHEMA_VERSION, &on_disk),
+        bincode::config::standard(),
+    )
+    .context("Failed to encode index")?;
 
     // Atomic write: write to temp file then rename
     let tmp_path = index_path.with_extension("bin.tmp");
@@ -215,23 +223,22 @@ pub fn save_index(index: &SymbolIndex, index_path: &Path) -> anyhow::Result<()> 
 pub fn load_index(index_path: &Path) -> anyhow::Result<SymbolIndex> {
     let bytes = std::fs::read(index_path).context("Failed to read index file")?;
 
-    let on_disk = bincode::serde::decode_from_slice(&bytes, bincode::config::standard())
-        .map(|(on_disk, _): (IndexOnDisk, _)| on_disk)
-        .or_else(|_| {
-            bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).map(
-                |(legacy, _): (LegacyIndexOnDisk, _)| IndexOnDisk {
-                    symbols: legacy.symbols,
-                    graph: NavigationGraph::default(),
-                    compilation_configurations: BTreeMap::new(),
-                },
-            )
-        })
-        .context("Failed to decode index")?;
+    let ((magic, version), offset): (([u8; 4], u32), _) =
+        bincode::serde::decode_from_slice(&bytes, bincode::config::standard())?;
+    anyhow::ensure!(
+        magic == INDEX_MAGIC && version == INDEX_SCHEMA_VERSION,
+        "Incompatible index schema. Reindex the project."
+    );
+    let (on_disk, _): (IndexOnDisk, _) =
+        bincode::serde::decode_from_slice(&bytes[offset..], bincode::config::standard())
+            .context("Failed to decode index")?;
 
     let mut index = SymbolIndex {
         symbols: on_disk.symbols,
         graph: on_disk.graph,
         compilation_configurations: on_disk.compilation_configurations,
+        c_family_files: on_disk.c_family_files,
+        project_root: on_disk.project_root,
         ..Default::default()
     };
     index.rebuild_secondary_indexes();
@@ -300,6 +307,7 @@ mod tests {
         let path = std::path::PathBuf::from("src/foo.rs");
         let id = make_symbol_id(&path, name, &SymbolKind::Function);
         Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id,
             name: name.to_string(),
             qualified: name.to_string(),
@@ -321,7 +329,9 @@ mod tests {
         let index_path = dir.path().join("index.bin");
 
         let mut index = SymbolIndex::new();
-        let sym1 = make_test_symbol("hello");
+        let mut sym1 = make_test_symbol("hello");
+        sym1.language = Language::Cpp;
+        sym1.role = crate::indexer::language::SymbolRole::Declaration;
         let sym2 = make_test_symbol("world");
         let id1 = sym1.id.clone();
         let id2 = sym2.id.clone();
@@ -332,8 +342,25 @@ mod tests {
         let loaded = load_index(&index_path).unwrap();
 
         assert_eq!(loaded.symbol_count(), 2);
-        assert!(loaded.symbols.contains_key(&id1));
+        assert_eq!(
+            loaded.symbols[&id1].role,
+            crate::indexer::language::SymbolRole::Declaration
+        );
         assert!(loaded.symbols.contains_key(&id2));
+    }
+
+    #[test]
+    fn rejects_previous_schema_before_decoding_symbols() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("index.bin");
+        let bytes = bincode::serde::encode_to_vec(
+            (INDEX_MAGIC, INDEX_SCHEMA_VERSION - 1),
+            bincode::config::standard(),
+        )
+        .unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let error = load_index(&path).unwrap_err();
+        assert!(error.to_string().contains("Reindex"));
     }
 
     #[test]

@@ -131,6 +131,7 @@ fn push_contract_symbol(
     let start_pos = node.start_position();
     let (byte_end, line_end) = contract_symbol_end(source, node);
     symbols.push(Symbol {
+        role: crate::indexer::language::SymbolRole::Unknown,
         id,
         name: name.to_string(),
         qualified: name.to_string(),
@@ -161,6 +162,7 @@ fn push_member_symbol(
     let start_pos = node.start_position();
     let end_pos = node.end_position();
     symbols.push(Symbol {
+        role: crate::indexer::language::SymbolRole::Unknown,
         id,
         name,
         qualified,
@@ -233,6 +235,7 @@ fn extract_from_node(
                 let start_pos = node.start_position();
                 let end_pos = node.end_position();
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name,
                     qualified,
@@ -261,6 +264,7 @@ fn extract_from_node(
                 let start_pos = node.start_position();
                 let end_pos = node.end_position();
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name,
                     qualified,
