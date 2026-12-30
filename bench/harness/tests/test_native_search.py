@@ -45,9 +45,45 @@ def test_absolute_source_path_and_invalid_regex(search, tmp_path):
     assert search.execute("grep_search", {"pattern": "[", "path": "src/a.rs"}).content.startswith("Error:")
 
 
-@pytest.mark.parametrize("path", ["missing.rs", "missing/dir", "src/a.rs/child", "../outside"])
-def test_invalid_paths_are_errors_instead_of_empty_results(search, path):
-    assert search.execute("grep_search", {"pattern": "target", "path": path}).content.startswith("Error:")
+@pytest.mark.parametrize("tool", ["read_file", "grep_search", "list_directory"])
+@pytest.mark.parametrize("path", ["missing.rs", "missing/dir", "src/a.rs/child"])
+def test_missing_paths_are_errors(search, tool, path):
+    result = search.execute(tool, {"pattern": "target", "path": path})
+    assert result.content.startswith("Error:")
+
+
+@pytest.mark.parametrize("tool", ["read_file", "grep_search", "list_directory"])
+def test_escaping_paths_are_errors(tmp_path, tool):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "file.rs").write_text("target")
+    (repo / "link").symlink_to(outside, target_is_directory=True)
+    executor = BaselineExecutor()
+    executor.startup(str(repo))
+    for path in ("../outside", str(outside), "link"):
+        if tool == "read_file":
+            path += "/file.rs"
+        result = executor.execute(tool, {"pattern": "target", "path": path})
+        assert result.content.startswith("Error:")
+        assert "outside the repository" in result.content
+
+
+def test_read_file_inside_repository(search):
+    assert search.execute("read_file", {"path": "src/a.rs"}).content == (
+        "// header\nfn target() {}\nfn other() {}\n"
+    )
+
+
+@pytest.mark.parametrize("args", [{}, {"path": ""}, {"path": "."}])
+def test_list_directory_defaults_to_repository_root(search, args):
+    assert search.execute("list_directory", args).content == "src"
+
+
+def test_list_directory_filters_valid_subdirectory(search):
+    args = {"path": "src", "glob": "*.rs"}
+    assert search.execute("list_directory", args).content == "src/a.rs"
 
 
 def test_unsupported_path_does_not_block(search, tmp_path):
