@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::graph::normalize_path;
 use crate::path_policy::read_regular_file;
@@ -27,7 +27,7 @@ pub struct Database {
     pub diagnostics: Vec<String>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Configuration {
     pub directory: PathBuf,
     /// Explicit language hint. The caller supplies the extension-based fallback.
@@ -36,13 +36,13 @@ pub struct Configuration {
     pub macros: Vec<Macro>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Language {
     C,
     Cpp,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IncludeKind {
     Quote,
     User,
@@ -50,7 +50,7 @@ pub enum IncludeKind {
     After,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Macro {
     Define(String),
     Undefine(String),
@@ -66,7 +66,7 @@ struct Entry {
 
 impl Database {
     /// Select the first valid configuration for each eligible source.
-    pub(crate) fn languages(&self, files: &[PathBuf]) -> BTreeMap<PathBuf, bool> {
+    pub(crate) fn select(&self, files: &[PathBuf]) -> BTreeMap<PathBuf, Configuration> {
         if self.entries.is_empty() {
             return BTreeMap::new();
         }
@@ -77,7 +77,7 @@ impl Database {
                 super::c_family_is_cpp(ext, [] as [&str; 0])?;
                 let absolute = normalize_path(&std::path::absolute(path).ok()?);
                 let config = self.entries.get(&absolute)?.first()?;
-                Some((path.clone(), config.language? == Language::Cpp))
+                Some((path.clone(), config.clone()))
             })
             .collect()
     }
@@ -178,6 +178,10 @@ impl Entry {
 }
 
 impl Configuration {
+    pub(crate) fn is_cpp(&self) -> Option<bool> {
+        self.language.map(|language| language == Language::Cpp)
+    }
+
     /// Resolve only against the eligible file inventory. The same include in a
     /// shared header can resolve differently under each translation unit.
     pub fn resolve_include(

@@ -32,20 +32,27 @@ use walkdir::WalkDir;
 
 use crate::index::SymbolIndex;
 use crate::path_policy::{read_regular_file, regular_file_metadata};
-use compile_commands::Database;
+use compile_commands::{Configuration, Database};
 use language::LanguageParser;
 
 pub(crate) struct Classification {
     extensions: Vec<String>,
     languages: BTreeMap<PathBuf, bool>,
+    configurations: BTreeMap<PathBuf, Configuration>,
     database: Database,
 }
 
 impl Classification {
     pub(crate) fn new(database: Database, files: &[PathBuf]) -> Self {
+        let configurations = database.select(files);
+        let languages = configurations
+            .iter()
+            .filter_map(|(path, config)| Some((path.clone(), config.is_cpp()?)))
+            .collect();
         Self {
             extensions: file_extensions(files),
-            languages: database.languages(files),
+            languages,
+            configurations,
             database,
         }
     }
@@ -61,6 +68,9 @@ impl Classification {
         // An unrelated watcher batch has no C/C++ inputs to reclassify.
         if !self.extensions.is_empty() || self.database.entries.is_empty() {
             index.compilation_languages.clone_from(&self.languages);
+            index
+                .compilation_configurations
+                .clone_from(&self.configurations);
         }
         index.compilation_fingerprint = self.database.fingerprint_hex();
         index
@@ -277,8 +287,12 @@ impl Indexer {
         }
         self.reindex_file_with_classification(&path, root, index, &classification)?;
         index.compilation_languages.remove(&path);
+        index.compilation_configurations.remove(&path);
         if path.exists() {
             index.compilation_languages.extend(classification.languages);
+            index
+                .compilation_configurations
+                .extend(classification.configurations);
         }
         Ok(())
     }

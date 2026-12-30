@@ -10,13 +10,15 @@ use crate::index::SymbolIndex;
 use crate::indexer::language::{Symbol, SymbolId};
 
 /// Current persisted index metadata schema version.
-pub const INDEX_SCHEMA_VERSION: u32 = 6;
+pub const INDEX_SCHEMA_VERSION: u32 = 7;
 
 /// Serializable form of index.
 #[derive(Serialize, Deserialize)]
 struct IndexOnDisk {
     symbols: HashMap<SymbolId, Symbol>,
     graph: NavigationGraph,
+    compilation_configurations:
+        BTreeMap<std::path::PathBuf, crate::indexer::compile_commands::Configuration>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -196,6 +198,7 @@ pub fn save_index(index: &SymbolIndex, index_path: &Path) -> anyhow::Result<()> 
     let on_disk = IndexOnDisk {
         symbols: index.symbols.clone(),
         graph: index.graph.clone(),
+        compilation_configurations: index.compilation_configurations.clone(),
     };
 
     let encoded = bincode::serde::encode_to_vec(&on_disk, bincode::config::standard())
@@ -219,6 +222,7 @@ pub fn load_index(index_path: &Path) -> anyhow::Result<SymbolIndex> {
                 |(legacy, _): (LegacyIndexOnDisk, _)| IndexOnDisk {
                     symbols: legacy.symbols,
                     graph: NavigationGraph::default(),
+                    compilation_configurations: BTreeMap::new(),
                 },
             )
         })
@@ -227,6 +231,7 @@ pub fn load_index(index_path: &Path) -> anyhow::Result<SymbolIndex> {
     let mut index = SymbolIndex {
         symbols: on_disk.symbols,
         graph: on_disk.graph,
+        compilation_configurations: on_disk.compilation_configurations,
         ..Default::default()
     };
     index.rebuild_secondary_indexes();
@@ -414,7 +419,7 @@ mod tests {
         save_meta(&meta, &meta_path).unwrap();
         let loaded = load_meta(&meta_path).unwrap();
 
-        assert_eq!(loaded.version, 6);
+        assert_eq!(loaded.version, INDEX_SCHEMA_VERSION);
         assert_eq!(loaded.file_mtimes["src/foo.rs"], 1_700_000_000);
         assert_eq!(loaded.dir_mtimes["src"], 1_700_000_100);
         assert_eq!(loaded.source_file_count, 7);

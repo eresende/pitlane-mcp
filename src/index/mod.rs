@@ -20,6 +20,8 @@ pub struct SymbolIndex {
     pub(crate) compilation_fingerprint: Option<String>,
     pub(crate) compilation_diagnostics: Vec<String>,
     pub(crate) compilation_languages: BTreeMap<PathBuf, bool>,
+    pub(crate) compilation_configurations:
+        BTreeMap<PathBuf, crate::indexer::compile_commands::Configuration>,
     /// Index revision loaded from `IndexMeta.revision` and bumped by the
     /// watcher on every flush. Not part of the on-disk index serialization.
     /// Not serialized; navigation responses surface this as `index_revision`.
