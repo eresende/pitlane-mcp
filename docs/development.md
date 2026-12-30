@@ -108,6 +108,28 @@ check of what agents will actually download is worth one minute per release:
 Already-running MCP server processes keep serving the previous build until they
 are restarted; only new launches pick up the fresh binary.
 
+## Python benchmark harness
+
+CI checks all Python files under `bench/harness` with Ruff 0.14.10.
+The settings in `bench/harness/ruff.toml` target Python 3.10 and use
+an 88-column line length. From the repository root, run these commands
+in a virtual environment to format, check and test the harness offline
+after installing the dependencies.
+
+```console
+python -m pip install ruff==0.14.10 -r bench/harness/tests/requirements.txt
+ruff format bench/harness
+ruff format --check bench/harness
+python -m pytest -q bench/harness/tests
+```
+
+The navigation experiment records a hash of each Python file in
+`harness_sources`. The formatting pass in #157 changed 39 hashes,
+including those for `experiments/navigation_skill.py` and
+`framework/agentic_loop.py`. Pilot admission compares the execution
+source hashes, so smoke results from before this pass cannot admit a
+pilot on the formatted harness. Run a fresh smoke before starting the pilot.
+
 ## Tests
 
 - `cargo test --lib` runs the unit and integration suite; property tests are

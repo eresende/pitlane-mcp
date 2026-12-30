@@ -7,15 +7,28 @@ import argparse
 from pathlib import Path
 
 from bench.harness.runtimes.base import RuntimeRequest
-from bench.harness.runtimes.opencode import add_opencode_arguments, execute_opencode_request
+from bench.harness.runtimes.opencode import (
+    add_opencode_arguments,
+    execute_opencode_request,
+)
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Benchmark OpenCode across multiple targets.")
-    parser.add_argument("--repo", required=True, help="Path to repository to benchmark in.")
-    parser.add_argument("--prompts", required=True, help="JSONL file with benchmark prompts.")
-    parser.add_argument("--model", default="openai/gpt-5.4", help="Model override, e.g. openai/gpt-5.4.")
-    parser.add_argument("--runs", type=int, default=1, help="Number of repeats per prompt/target.")
+    parser = argparse.ArgumentParser(
+        description="Benchmark OpenCode across multiple targets."
+    )
+    parser.add_argument(
+        "--repo", required=True, help="Path to repository to benchmark in."
+    )
+    parser.add_argument(
+        "--prompts", required=True, help="JSONL file with benchmark prompts."
+    )
+    parser.add_argument(
+        "--model", default="openai/gpt-5.4", help="Model override, e.g. openai/gpt-5.4."
+    )
+    parser.add_argument(
+        "--runs", type=int, default=1, help="Number of repeats per prompt/target."
+    )
     parser.add_argument("--out", default="benchmark_out", help="Output directory.")
     add_opencode_arguments(parser)
     return parser.parse_args()

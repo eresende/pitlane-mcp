@@ -65,9 +65,13 @@ def add_opencode_arguments(parser: argparse.ArgumentParser) -> argparse.Argument
         default=[],
         help="OpenCode target in the form label=value. Value can be http://host:port or CONFIG:/path/to/config.json.",
     )
-    parser.add_argument("--agent", default=None, help="OpenCode agent to use, e.g. build.")
+    parser.add_argument(
+        "--agent", default=None, help="OpenCode agent to use, e.g. build."
+    )
     parser.add_argument("--title-prefix", default="bench", help="Session title prefix.")
-    parser.add_argument("--prompt-suffix", default="", help="Suffix appended to every prompt.")
+    parser.add_argument(
+        "--prompt-suffix", default="", help="Suffix appended to every prompt."
+    )
     parser.add_argument(
         "--extra-arg",
         action="append",
@@ -75,7 +79,9 @@ def add_opencode_arguments(parser: argparse.ArgumentParser) -> argparse.Argument
         dest="runtime_extra_args",
         help="Extra argument passed through to `opencode run`.",
     )
-    parser.add_argument("--dry-run", action="store_true", help="Print commands without executing them.")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Print commands without executing them."
+    )
     return parser
 
 
@@ -282,7 +288,10 @@ def extract_token_usage(events: list[Any]) -> dict[str, int | None]:
 
     regexes = {
         "input_tokens": [r'"input_tokens"\s*:\s*(\d+)', r'"prompt_tokens"\s*:\s*(\d+)'],
-        "output_tokens": [r'"output_tokens"\s*:\s*(\d+)', r'"completion_tokens"\s*:\s*(\d+)'],
+        "output_tokens": [
+            r'"output_tokens"\s*:\s*(\d+)',
+            r'"completion_tokens"\s*:\s*(\d+)',
+        ],
         "total_tokens": [r'"total_tokens"\s*:\s*(\d+)', r'"tokens"\s*:\s*(\d+)'],
     }
     for key, patterns in regexes.items():
@@ -293,8 +302,13 @@ def extract_token_usage(events: list[Any]) -> dict[str, int | None]:
                     candidates[key] = int(match.group(1))
                     break
     if candidates["total_tokens"] is None:
-        if candidates["input_tokens"] is not None and candidates["output_tokens"] is not None:
-            candidates["total_tokens"] = candidates["input_tokens"] + candidates["output_tokens"]
+        if (
+            candidates["input_tokens"] is not None
+            and candidates["output_tokens"] is not None
+        ):
+            candidates["total_tokens"] = (
+                candidates["input_tokens"] + candidates["output_tokens"]
+            )
     return candidates
 
 
@@ -302,7 +316,10 @@ def extract_tool_calls(events: list[Any]) -> tuple[int | None, list[str]]:
     names: list[str] = []
     for event in events:
         for value in _find_all_strings(event):
-            if any(token in value.lower() for token in ["tool", "mcp_", "pitlane", "grep", "glob", "read", "bash"]):
+            if any(
+                token in value.lower()
+                for token in ["tool", "mcp_", "pitlane", "grep", "glob", "read", "bash"]
+            ):
                 names.append(value)
 
     count = 0
@@ -310,7 +327,19 @@ def extract_tool_calls(events: list[Any]) -> tuple[int | None, list[str]]:
         if isinstance(event, dict):
             for key, value in _walk(event):
                 if key in {"tool", "tool_name", "name"} and isinstance(value, str):
-                    if any(x in value.lower() for x in ["mcp", "pitlane", "grep", "glob", "read", "bash", "edit", "webfetch"]):
+                    if any(
+                        x in value.lower()
+                        for x in [
+                            "mcp",
+                            "pitlane",
+                            "grep",
+                            "glob",
+                            "read",
+                            "bash",
+                            "edit",
+                            "webfetch",
+                        ]
+                    ):
                         count += 1
     return (count if count > 0 else None), names[:200]
 
@@ -319,20 +348,26 @@ def _normalize_tool_name(name: str) -> str:
     """Normalize OpenCode-emitted tool names to canonical harness tool ids."""
     for prefix in ("pitlane-mcp_", "pitlane_", "mcp_"):
         if name.startswith(prefix):
-            return name[len(prefix):]
+            return name[len(prefix) :]
     return name
 
 
 def _tool_latency_ms(part: dict[str, Any]) -> float:
-    timing = ((part.get("state") or {}).get("time") or {})
+    timing = (part.get("state") or {}).get("time") or {}
     start = timing.get("start")
     end = timing.get("end")
-    if isinstance(start, (int, float)) and isinstance(end, (int, float)) and end >= start:
+    if (
+        isinstance(start, (int, float))
+        and isinstance(end, (int, float))
+        and end >= start
+    ):
         return float(end - start)
     return 0.0
 
 
-def normalize_opencode_events(events: list[Any]) -> tuple[list[Message], list[ToolCallRecord], str, TokenUsage]:
+def normalize_opencode_events(
+    events: list[Any],
+) -> tuple[list[Message], list[ToolCallRecord], str, TokenUsage]:
     """Convert OpenCode NDJSON events into canonical conversation artifacts."""
     ordered_message_ids: list[str] = []
     steps: dict[str, dict[str, Any]] = {}
@@ -381,7 +416,11 @@ def normalize_opencode_events(events: list[Any]) -> tuple[list[Message], list[To
 
     for iteration, message_id in enumerate(ordered_message_ids, start=1):
         step = steps[message_id]
-        text = "\n".join(chunk.strip() for chunk in step["texts"] if isinstance(chunk, str) and chunk.strip()).strip()
+        text = "\n".join(
+            chunk.strip()
+            for chunk in step["texts"]
+            if isinstance(chunk, str) and chunk.strip()
+        ).strip()
         tool_calls: list[ToolCall] = []
 
         for tool_part in step["tools"]:
@@ -405,7 +444,13 @@ def normalize_opencode_events(events: list[Any]) -> tuple[list[Message], list[To
             )
 
             output = state.get("output")
-            output_text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False) if output is not None else ""
+            output_text = (
+                output
+                if isinstance(output, str)
+                else json.dumps(output, ensure_ascii=False)
+                if output is not None
+                else ""
+            )
 
             tool_records.append(
                 ToolCallRecord(
@@ -430,7 +475,13 @@ def normalize_opencode_events(events: list[Any]) -> tuple[list[Message], list[To
             if not isinstance(call_id, str):
                 continue
             output = state.get("output")
-            output_text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False) if output is not None else ""
+            output_text = (
+                output
+                if isinstance(output, str)
+                else json.dumps(output, ensure_ascii=False)
+                if output is not None
+                else ""
+            )
             conversation.append(
                 Message(
                     role="tool",
@@ -482,7 +533,9 @@ def run_once(
     prompt_id = str(prompt_row["id"])
     category = prompt_row.get("category")
     prompt_text = str(prompt_row["prompt"]).strip()
-    full_prompt = prompt_text + ("\n\n" + prompt_suffix.strip() if prompt_suffix.strip() else "")
+    full_prompt = prompt_text + (
+        "\n\n" + prompt_suffix.strip() if prompt_suffix.strip() else ""
+    )
     title = f"{title_prefix}-{target.label}-{prompt_id}-r{run_index}"
 
     raw_dir = out_dir / "raw" / prompt_id / target.label / f"run_{run_index}"
@@ -541,10 +594,20 @@ def run_once(
         )
     except subprocess.TimeoutExpired as e:
         end = time.perf_counter()
-        stdout = (e.stdout or "") if isinstance(e.stdout, str) else (e.stdout or b"").decode("utf-8", errors="replace")
-        stderr = (e.stderr or "") if isinstance(e.stderr, str) else (e.stderr or b"").decode("utf-8", errors="replace")
+        stdout = (
+            (e.stdout or "")
+            if isinstance(e.stdout, str)
+            else (e.stdout or b"").decode("utf-8", errors="replace")
+        )
+        stderr = (
+            (e.stderr or "")
+            if isinstance(e.stderr, str)
+            else (e.stderr or b"").decode("utf-8", errors="replace")
+        )
         (raw_dir / "stdout.ndjson").write_text(stdout, encoding="utf-8")
-        (raw_dir / "stderr.txt").write_text(f"TIMEOUT after {request.timeout_seconds}s\n{stderr}", encoding="utf-8")
+        (raw_dir / "stderr.txt").write_text(
+            f"TIMEOUT after {request.timeout_seconds}s\n{stderr}", encoding="utf-8"
+        )
         proc = None
     else:
         end = time.perf_counter()
@@ -555,11 +618,15 @@ def run_once(
 
     events = _try_parse_json_lines(stdout)
     session_id = extract_session_id(events)
-    conversation, tool_records, answer_text, normalized_usage = normalize_opencode_events(events)
+    conversation, tool_records, answer_text, normalized_usage = (
+        normalize_opencode_events(events)
+    )
     fallback_usage = extract_token_usage(events)
     usage = {
-        "input_tokens": normalized_usage.prompt_tokens or fallback_usage["input_tokens"],
-        "output_tokens": normalized_usage.completion_tokens or fallback_usage["output_tokens"],
+        "input_tokens": normalized_usage.prompt_tokens
+        or fallback_usage["input_tokens"],
+        "output_tokens": normalized_usage.completion_tokens
+        or fallback_usage["output_tokens"],
         "total_tokens": normalized_usage.total_tokens or fallback_usage["total_tokens"],
     }
     tool_count = len(tool_records)
@@ -589,7 +656,8 @@ def run_once(
                 "tool_calls": [
                     {"id": tc.id, "name": tc.name, "arguments": tc.arguments}
                     for tc in (msg.tool_calls or [])
-                ] or None,
+                ]
+                or None,
                 "tool_call_id": msg.tool_call_id,
             }
             for msg in conversation
@@ -619,14 +687,18 @@ def summarize(results: list[RunResult]) -> str:
         totals = [result.token_usage.total_tokens for result in items]
         avg_latency = round(sum(latencies) / len(latencies), 2) if latencies else None
         avg_total = round(sum(totals) / len(totals), 1) if totals else None
-        lines.append(f"- {mode}: runs={len(items)}, avg_latency={avg_latency}, avg_total_tokens={avg_total}")
+        lines.append(
+            f"- {mode}: runs={len(items)}, avg_latency={avg_latency}, avg_total_tokens={avg_total}"
+        )
     return "\n".join(lines)
 
 
 def _build_config(request: RuntimeRequest, prompt_count: int) -> BenchmarkConfig:
     repo = Path(request.repo_path).resolve()
     harness_root = Path(__file__).resolve().parents[3]
-    provider = request.model_name.split("/", 1)[0] if "/" in request.model_name else "unknown"
+    provider = (
+        request.model_name.split("/", 1)[0] if "/" in request.model_name else "unknown"
+    )
     return BenchmarkConfig(
         model_name=request.model_name,
         model_provider=provider,
@@ -650,7 +722,9 @@ def _build_config(request: RuntimeRequest, prompt_count: int) -> BenchmarkConfig
         gpu_vram_gb=None,
         cpu_model=None,
         ram_gb=None,
-        timestamp=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        timestamp=datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
     )
 
 
@@ -661,8 +735,15 @@ def _row_to_run_result(row: dict[str, Any]) -> RunResult:
     if total_tokens is None:
         total_tokens = prompt_tokens + completion_tokens
     answer_preview = row.get("answer_preview") or ""
-    status = str(row.get("status") or ("completed" if row.get("status_code", 1) == 0 else "error"))
-    error = None if status in {"completed", "dry_run"} else f"opencode_exit_code={row.get('status_code')}"
+    status = str(
+        row.get("status")
+        or ("completed" if row.get("status_code", 1) == 0 else "error")
+    )
+    error = (
+        None
+        if status in {"completed", "dry_run"}
+        else f"opencode_exit_code={row.get('status_code')}"
+    )
     conversation = []
     for item in row.get("conversation") or []:
         if not isinstance(item, dict):
@@ -678,7 +759,9 @@ def _row_to_run_result(row: dict[str, Any]) -> RunResult:
                     ToolCall(
                         id=str(tc.get("id") or ""),
                         name=str(tc.get("name") or ""),
-                        arguments=tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {},
+                        arguments=tc.get("arguments")
+                        if isinstance(tc.get("arguments"), dict)
+                        else {},
                     )
                 )
             if not parsed_tool_calls:
@@ -688,7 +771,9 @@ def _row_to_run_result(row: dict[str, Any]) -> RunResult:
                 role=str(item.get("role") or "assistant"),
                 content=str(item.get("content") or ""),
                 tool_calls=parsed_tool_calls,
-                tool_call_id=str(item.get("tool_call_id")) if item.get("tool_call_id") is not None else None,
+                tool_call_id=str(item.get("tool_call_id"))
+                if item.get("tool_call_id") is not None
+                else None,
             )
         )
     tool_records = []
@@ -699,7 +784,9 @@ def _row_to_run_result(row: dict[str, Any]) -> RunResult:
             ToolCallRecord(
                 iteration=int(item.get("iteration") or 0),
                 tool_name=str(item.get("tool_name") or ""),
-                arguments=item.get("arguments") if isinstance(item.get("arguments"), dict) else {},
+                arguments=item.get("arguments")
+                if isinstance(item.get("arguments"), dict)
+                else {},
                 result_bytes=int(item.get("result_bytes") or 0),
                 latency_ms=float(item.get("latency_ms") or 0.0),
             )
@@ -723,7 +810,9 @@ def _row_to_run_result(row: dict[str, Any]) -> RunResult:
     )
 
 
-def execute_opencode_request(request: RuntimeRequest, *, agents_md_path: Path | None = None) -> int:
+def execute_opencode_request(
+    request: RuntimeRequest, *, agents_md_path: Path | None = None
+) -> int:
     """Run the OpenCode benchmark flow for a normalized runtime request."""
     repo = Path(request.repo_path).resolve()
     prompts_path = Path(request.prompt_set_path).resolve()
@@ -776,12 +865,19 @@ def execute_opencode_request(request: RuntimeRequest, *, agents_md_path: Path | 
         for target in targets:
             for run_index in range(1, request.runs_per_prompt + 1):
                 job_no += 1
-                print(f"[{job_no}/{total_jobs}] {prompt_id} :: {target.label} :: run {run_index}", flush=True)
-                if request.resume and not request.force and instance_is_complete(
-                    out_dir,
-                    prompt_id,
-                    target.label,
-                    run_index - 1,
+                print(
+                    f"[{job_no}/{total_jobs}] {prompt_id} :: {target.label} :: run {run_index}",
+                    flush=True,
+                )
+                if (
+                    request.resume
+                    and not request.force
+                    and instance_is_complete(
+                        out_dir,
+                        prompt_id,
+                        target.label,
+                        run_index - 1,
+                    )
                 ):
                     result, _ = load_instance_artifacts(
                         out_dir,

@@ -150,9 +150,7 @@ class MCPExecutor:
             )
 
         # Drain stderr in background to prevent deadlocks
-        self._stderr_thread = threading.Thread(
-            target=self._drain_stderr, daemon=True
-        )
+        self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self._stderr_thread.start()
 
     def _drain_stderr(self) -> None:
@@ -200,8 +198,7 @@ class MCPExecutor:
             ret = self._process.poll()
             stderr_tail = "\n".join(self._stderr_lines[-20:])
             raise RuntimeError(
-                f"pitlane-mcp stdout closed (exit code: {ret}).\n"
-                f"stderr:\n{stderr_tail}"
+                f"pitlane-mcp stdout closed (exit code: {ret}).\nstderr:\n{stderr_tail}"
             )
         return json.loads(raw.decode("utf-8"))
 
@@ -218,9 +215,7 @@ class MCPExecutor:
         self._send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
         response = self._recv()
         if "error" in response:
-            raise RuntimeError(
-                f"JSON-RPC error for {method}: {response['error']}"
-            )
+            raise RuntimeError(f"JSON-RPC error for {method}: {response['error']}")
         return response
 
     # ------------------------------------------------------------------
@@ -272,7 +267,9 @@ class MCPExecutor:
     def _normalize_arguments(self, tool_name: str, arguments: dict) -> dict[str, Any]:
         """Fill in known required arguments the harness already has."""
         normalized = dict(arguments)
-        tool_def = next((tool for tool in self._tool_defs if tool.name == tool_name), None)
+        tool_def = next(
+            (tool for tool in self._tool_defs if tool.name == tool_name), None
+        )
         schema = tool_def.parameters if tool_def is not None else {}
         properties = schema.get("properties", {})
         required = set(schema.get("required", []))

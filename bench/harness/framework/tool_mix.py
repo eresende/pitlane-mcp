@@ -23,72 +23,76 @@ from bench.harness.framework.models import RunResult, ToolCallRecord
 # Tools exposed by pitlane-mcp (public tier).
 # Note: opencode normalizes MCP tool names by stripping the server prefix,
 # so these are the bare tool names as they appear in run artifacts.
-PITLANE_TOOL_NAMES: frozenset[str] = frozenset({
-    # Public tier
-    "ensure_project_ready",
-    "investigate",
-    "locate_code",
-    "read_code_unit",
-    "trace_path",
-    "analyze_impact",
-    "get_index_stats",
-    "search_content",
-    # Advanced tier (exposed with PITLANE_MCP_TOOL_TIER=all)
-    "index_project",
-    "wait_for_embeddings",
-    "watch_project",
-    "search_symbols",
-    "search_files",
-    "get_symbol",
-    "get_file_outline",
-    "get_lines",
-    "get_project_outline",
-    "find_callers",
-    "find_callees",
-    "find_usages",
-    "navigate_code",
-    "get_usage_stats",
-    # Also match with mcp_ prefix (some runtimes keep it)
-    "mcp_ensure_project_ready",
-    "mcp_investigate",
-    "mcp_locate_code",
-    "mcp_read_code_unit",
-    "mcp_trace_path",
-    "mcp_analyze_impact",
-    "mcp_get_index_stats",
-    "mcp_search_content",
-    "mcp_index_project",
-    "mcp_wait_for_embeddings",
-    "mcp_watch_project",
-    "mcp_search_symbols",
-    "mcp_search_files",
-    "mcp_get_symbol",
-    "mcp_get_file_outline",
-    "mcp_get_lines",
-    "mcp_get_project_outline",
-    "mcp_find_callers",
-    "mcp_find_callees",
-    "mcp_find_usages",
-    "mcp_navigate_code",
-    "mcp_get_usage_stats",
-})
+PITLANE_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        # Public tier
+        "ensure_project_ready",
+        "investigate",
+        "locate_code",
+        "read_code_unit",
+        "trace_path",
+        "analyze_impact",
+        "get_index_stats",
+        "search_content",
+        # Advanced tier (exposed with PITLANE_MCP_TOOL_TIER=all)
+        "index_project",
+        "wait_for_embeddings",
+        "watch_project",
+        "search_symbols",
+        "search_files",
+        "get_symbol",
+        "get_file_outline",
+        "get_lines",
+        "get_project_outline",
+        "find_callers",
+        "find_callees",
+        "find_usages",
+        "navigate_code",
+        "get_usage_stats",
+        # Also match with mcp_ prefix (some runtimes keep it)
+        "mcp_ensure_project_ready",
+        "mcp_investigate",
+        "mcp_locate_code",
+        "mcp_read_code_unit",
+        "mcp_trace_path",
+        "mcp_analyze_impact",
+        "mcp_get_index_stats",
+        "mcp_search_content",
+        "mcp_index_project",
+        "mcp_wait_for_embeddings",
+        "mcp_watch_project",
+        "mcp_search_symbols",
+        "mcp_search_files",
+        "mcp_get_symbol",
+        "mcp_get_file_outline",
+        "mcp_get_lines",
+        "mcp_get_project_outline",
+        "mcp_find_callers",
+        "mcp_find_callees",
+        "mcp_find_usages",
+        "mcp_navigate_code",
+        "mcp_get_usage_stats",
+    }
+)
 
 # Known generic / baseline tools that indicate an "escape" from Pitlane.
 # Includes both opencode-style names and other common runtime names.
-GENERIC_TOOL_NAMES: frozenset[str] = frozenset({
-    "read",
-    "read_file",
-    "read_multiple_files",
-    "list_directory",
-    "glob",
-    "bash",
-    "grep",
-    "find",
-    "cat",
-    "ls",
-    "write",
-    "edit",
-})
+GENERIC_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "read",
+        "read_file",
+        "read_multiple_files",
+        "list_directory",
+        "glob",
+        "bash",
+        "grep",
+        "find",
+        "cat",
+        "ls",
+        "write",
+        "edit",
+    }
+)
 
 
 def is_pitlane_tool(name: str) -> bool:
@@ -166,29 +170,46 @@ def format_tool_mix_report(summaries: Sequence[ToolMixSummary]) -> str:
     lines: list[str] = ["# Tool-Mix Analysis\n"]
 
     mcp_summaries = [s for s in summaries if "mcp" in s.mode and "no" not in s.mode]
-    baseline_summaries = [s for s in summaries if "no" in s.mode or s.mode == "baseline"]
+    baseline_summaries = [
+        s for s in summaries if "no" in s.mode or s.mode == "baseline"
+    ]
 
     if mcp_summaries:
         lines.append("## MCP Runs\n")
         avg_pct = sum(s.pitlane_tool_pct for s in mcp_summaries) / len(mcp_summaries)
-        avg_generic = sum(s.generic_tool_calls for s in mcp_summaries) / len(mcp_summaries)
-        escapes = [s for s in mcp_summaries if s.first_generic_escape_iteration is not None]
+        avg_generic = sum(s.generic_tool_calls for s in mcp_summaries) / len(
+            mcp_summaries
+        )
+        escapes = [
+            s for s in mcp_summaries if s.first_generic_escape_iteration is not None
+        ]
         lines.append(f"- Runs: {len(mcp_summaries)}")
         lines.append(f"- Avg Pitlane tool %: {avg_pct:.1f}%")
         lines.append(f"- Avg generic tool calls per run: {avg_generic:.1f}")
-        lines.append(f"- Runs with generic escapes: {len(escapes)}/{len(mcp_summaries)}")
+        lines.append(
+            f"- Runs with generic escapes: {len(escapes)}/{len(mcp_summaries)}"
+        )
         if escapes:
             avg_first = sum(
-                s.first_generic_escape_iteration for s in escapes  # type: ignore[arg-type]
+                s.first_generic_escape_iteration
+                for s in escapes  # type: ignore[arg-type]
             ) / len(escapes)
             lines.append(f"- Avg first escape iteration: {avg_first:.1f}")
         lines.append("")
 
         # Per-run detail
-        lines.append("| prompt_id | pitlane% | generic | first_escape | generic_tools |")
-        lines.append("|-----------|----------|---------|--------------|---------------|")
+        lines.append(
+            "| prompt_id | pitlane% | generic | first_escape | generic_tools |"
+        )
+        lines.append(
+            "|-----------|----------|---------|--------------|---------------|"
+        )
         for s in mcp_summaries:
-            escape_str = str(s.first_generic_escape_iteration) if s.first_generic_escape_iteration is not None else "-"
+            escape_str = (
+                str(s.first_generic_escape_iteration)
+                if s.first_generic_escape_iteration is not None
+                else "-"
+            )
             tools_str = ", ".join(s.generic_tool_names) if s.generic_tool_names else "-"
             lines.append(
                 f"| {s.prompt_id} | {s.pitlane_tool_pct:.1f}% | {s.generic_tool_calls} | {escape_str} | {tools_str} |"
@@ -198,7 +219,9 @@ def format_tool_mix_report(summaries: Sequence[ToolMixSummary]) -> str:
     if baseline_summaries:
         lines.append("## Baseline Runs\n")
         lines.append(f"- Runs: {len(baseline_summaries)}")
-        avg_total = sum(s.total_tool_calls for s in baseline_summaries) / len(baseline_summaries)
+        avg_total = sum(s.total_tool_calls for s in baseline_summaries) / len(
+            baseline_summaries
+        )
         lines.append(f"- Avg total tool calls per run: {avg_total:.1f}")
         lines.append("")
 

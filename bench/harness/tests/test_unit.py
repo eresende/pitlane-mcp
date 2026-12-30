@@ -86,7 +86,16 @@ class TestCLIArgumentParsing:
         """All four required args together should parse without error."""
         parser = _build_parser()
         args = parser.parse_args(
-            ["--repo", "/r", "--prompts", "p.jsonl", "--model", "qwen3:8b", "--out", "out/"]
+            [
+                "--repo",
+                "/r",
+                "--prompts",
+                "p.jsonl",
+                "--model",
+                "qwen3:8b",
+                "--out",
+                "out/",
+            ]
         )
         assert args.repo == "/r"
         assert args.prompts == "p.jsonl"
@@ -106,8 +115,18 @@ class TestCLIArgumentParsing:
         parser = _build_parser()
         with pytest.raises(SystemExit):
             parser.parse_args(
-                ["--repo", "/r", "--prompts", "p.jsonl", "--model", "m", "--out", "o",
-                 "--mode", "invalid"]
+                [
+                    "--repo",
+                    "/r",
+                    "--prompts",
+                    "p.jsonl",
+                    "--model",
+                    "m",
+                    "--out",
+                    "o",
+                    "--mode",
+                    "invalid",
+                ]
             )
 
     def test_backend_choices_valid(self):
@@ -123,8 +142,18 @@ class TestCLIArgumentParsing:
         parser = _build_parser()
         with pytest.raises(SystemExit):
             parser.parse_args(
-                ["--repo", "/r", "--prompts", "p.jsonl", "--model", "m", "--out", "o",
-                 "--backend", "anthropic"]
+                [
+                    "--repo",
+                    "/r",
+                    "--prompts",
+                    "p.jsonl",
+                    "--model",
+                    "m",
+                    "--out",
+                    "o",
+                    "--backend",
+                    "anthropic",
+                ]
             )
 
     def test_defaults(self):
@@ -149,17 +178,34 @@ class TestCLIArgumentParsing:
     def test_optional_args_override(self):
         """Optional args can be overridden from the command line."""
         parser = _build_parser()
-        args = parser.parse_args([
-            "--repo", "/r", "--prompts", "p.jsonl", "--model", "m", "--out", "o",
-            "--runs", "5",
-            "--mode", "mcp",
-            "--backend", "lmstudio",
-            "--runtime", "opencode",
-            "--max-iterations", "10",
-            "--timeout", "60.0",
-            "--temperature", "0.7",
-            "--context-window", "4096",
-        ])
+        args = parser.parse_args(
+            [
+                "--repo",
+                "/r",
+                "--prompts",
+                "p.jsonl",
+                "--model",
+                "m",
+                "--out",
+                "o",
+                "--runs",
+                "5",
+                "--mode",
+                "mcp",
+                "--backend",
+                "lmstudio",
+                "--runtime",
+                "opencode",
+                "--max-iterations",
+                "10",
+                "--timeout",
+                "60.0",
+                "--temperature",
+                "0.7",
+                "--context-window",
+                "4096",
+            ]
+        )
         assert args.runs == 5
         assert args.mode == "mcp"
         assert args.backend == "lmstudio"
@@ -172,16 +218,24 @@ class TestCLIArgumentParsing:
     def test_resume_force_and_prompt_filters(self):
         """Resume flags and prompt filters parse cleanly."""
         parser = _build_parser()
-        args = parser.parse_args([
-            "--repo", "/r",
-            "--prompts", "p.jsonl",
-            "--model", "m",
-            "--out", "o",
-            "--resume",
-            "--force",
-            "--prompt-id", "prompt-1",
-            "--prompt-id", "prompt-2",
-        ])
+        args = parser.parse_args(
+            [
+                "--repo",
+                "/r",
+                "--prompts",
+                "p.jsonl",
+                "--model",
+                "m",
+                "--out",
+                "o",
+                "--resume",
+                "--force",
+                "--prompt-id",
+                "prompt-1",
+                "--prompt-id",
+                "prompt-2",
+            ]
+        )
         assert args.resume is True
         assert args.force is True
         assert args.prompt_ids == ["prompt-1", "prompt-2"]
@@ -190,31 +244,48 @@ class TestCLIArgumentParsing:
     def test_skip_grade_flag(self):
         """The compatibility wrapper should accept --skip-grade."""
         parser = _build_parser()
-        args = parser.parse_args([
-            "--repo", "/r",
-            "--prompts", "p.jsonl",
-            "--model", "m",
-            "--out", "o",
-            "--skip-grade",
-        ])
+        args = parser.parse_args(
+            [
+                "--repo",
+                "/r",
+                "--prompts",
+                "p.jsonl",
+                "--model",
+                "m",
+                "--out",
+                "o",
+                "--skip-grade",
+            ]
+        )
         assert args.skip_grade is True
 
     def test_opencode_runtime_args_parse(self):
         """The compatibility wrapper should accept OpenCode runtime options."""
         parser = _build_parser()
-        args = parser.parse_args([
-            "--repo", "/r",
-            "--prompts", "p.jsonl",
-            "--model", "m",
-            "--out", "o",
-            "--runtime", "opencode",
-            "--target", "mcp=http://localhost:4096",
-            "--agent", "build",
-            "--title-prefix", "bench",
-            "--prompt-suffix", "Ground it",
-            "--extra-arg=--some-flag",
-            "--dry-run",
-        ])
+        args = parser.parse_args(
+            [
+                "--repo",
+                "/r",
+                "--prompts",
+                "p.jsonl",
+                "--model",
+                "m",
+                "--out",
+                "o",
+                "--runtime",
+                "opencode",
+                "--target",
+                "mcp=http://localhost:4096",
+                "--agent",
+                "build",
+                "--title-prefix",
+                "bench",
+                "--prompt-suffix",
+                "Ground it",
+                "--extra-arg=--some-flag",
+                "--dry-run",
+            ]
+        )
         assert args.runtime == "opencode"
         assert args.target == ["mcp=http://localhost:4096"]
         assert args.agent == "build"
@@ -229,7 +300,9 @@ class TestPatchSetOneHelpers:
 
     def test_load_suite_manifest_ripgrep(self):
         """The ripgrep suite manifest should load and expose pinned local inputs."""
-        suite, suite_path = load_suite_manifest("bench/harness/suites/ripgrep-core-v1.json")
+        suite, suite_path = load_suite_manifest(
+            "bench/harness/suites/ripgrep-core-v1.json"
+        )
         assert suite.suite_id == "ripgrep-core-v1"
         assert suite.defaults.runs == 3
         assert suite.defaults.max_iterations == 25
@@ -239,7 +312,9 @@ class TestPatchSetOneHelpers:
     def test_build_run_manifest_hashes_prompt_set(self, tmp_path: Path):
         """Run manifests should capture immutable prompt-set identity and flags."""
         prompts = tmp_path / "prompts.jsonl"
-        prompts.write_text('{"id":"p1","category":"general","prompt":"hi"}\n', encoding="utf-8")
+        prompts.write_text(
+            '{"id":"p1","category":"general","prompt":"hi"}\n', encoding="utf-8"
+        )
 
         manifest = build_run_manifest(
             suite_id="adhoc-prompts",
@@ -299,7 +374,9 @@ class TestRuntimeSelection:
 class TestOpenCodeRuntimeHelpers:
     """Tests for OpenCode command construction and parsing helpers."""
 
-    def test_build_opencode_command_resolves_config_target_to_absolute_path(self, tmp_path: Path):
+    def test_build_opencode_command_resolves_config_target_to_absolute_path(
+        self, tmp_path: Path
+    ):
         """CONFIG targets should export an absolute OPENCODE_CONFIG path."""
         config = tmp_path / "sample.opencode.json"
         config.write_text("{}", encoding="utf-8")
@@ -343,17 +420,28 @@ class TestCanonicalRunMain:
         )
         runtime = _RecordingRuntime()
 
-        with patch("bench.harness.run.create_runtime", return_value=runtime) as create_runtime_mock:
+        with patch(
+            "bench.harness.run.create_runtime", return_value=runtime
+        ) as create_runtime_mock:
             with patch("bench.harness.run.grade_run") as grade_run_mock:
-                run_main([
-                    "--repo", str(tmp_path),
-                    "--prompts", str(prompts),
-                    "--model", "openai/gpt-5.4-mini",
-                    "--out", str(tmp_path / "out"),
-                    "--runtime", "opencode",
-                    "--target", "with-mcp=http://127.0.0.1:4096",
-                    "--runs", "1",
-                ])
+                run_main(
+                    [
+                        "--repo",
+                        str(tmp_path),
+                        "--prompts",
+                        str(prompts),
+                        "--model",
+                        "openai/gpt-5.4-mini",
+                        "--out",
+                        str(tmp_path / "out"),
+                        "--runtime",
+                        "opencode",
+                        "--target",
+                        "with-mcp=http://127.0.0.1:4096",
+                        "--runs",
+                        "1",
+                    ]
+                )
 
         create_runtime_mock.assert_called_once_with("opencode", "ollama")
         grade_run_mock.assert_called_once_with(str(tmp_path / "out"))
@@ -372,16 +460,25 @@ class TestCanonicalRunMain:
 
         with patch("bench.harness.run.create_runtime", return_value=runtime):
             with patch("bench.harness.run.grade_run") as grade_run_mock:
-                run_main([
-                    "--repo", str(tmp_path),
-                    "--prompts", str(prompts),
-                    "--model", "openai/gpt-5.4-mini",
-                    "--out", str(tmp_path / "out"),
-                    "--runtime", "opencode",
-                    "--target", "with-mcp=http://127.0.0.1:4096",
-                    "--runs", "1",
-                    "--dry-run",
-                ])
+                run_main(
+                    [
+                        "--repo",
+                        str(tmp_path),
+                        "--prompts",
+                        str(prompts),
+                        "--model",
+                        "openai/gpt-5.4-mini",
+                        "--out",
+                        str(tmp_path / "out"),
+                        "--runtime",
+                        "opencode",
+                        "--target",
+                        "with-mcp=http://127.0.0.1:4096",
+                        "--runs",
+                        "1",
+                        "--dry-run",
+                    ]
+                )
 
         grade_run_mock.assert_not_called()
         assert len(runtime.requests) == 1
@@ -406,7 +503,7 @@ class TestLMStudioBackend:
                                 "type": "function",
                                 "function": {
                                     "name": "search_symbols",
-                                    "arguments": "{\"query\":\"ignore\",\"project\":\"/tmp/repo\"}",
+                                    "arguments": '{"query":"ignore","project":"/tmp/repo"}',
                                 },
                             }
                         ],
@@ -542,7 +639,10 @@ class TestLMStudioBackend:
             with patch.object(LMStudioBackend, "_validate_model", return_value=None):
                 backend = LMStudioBackend("google/gemma-3-4b")
         with patch.object(LMStudioBackend, "_post", side_effect=[response, response]):
-            with patch("bench.harness.framework.backends.time.monotonic", side_effect=[100.0, 100.5, 102.5]):
+            with patch(
+                "bench.harness.framework.backends.time.monotonic",
+                side_effect=[100.0, 100.5, 102.5],
+            ):
                 with patch("bench.harness.framework.backends.time.sleep") as sleep_mock:
                     first = backend.chat([Message(role="user", content="hi")], [])
                     second = backend.chat([Message(role="user", content="again")], [])
@@ -574,16 +674,22 @@ class _SequenceBackend:
 class TestAgenticLoopLMStudioCompatibility:
     """Regression coverage for LM Studio/OpenAI-compatible response handling."""
 
-    def test_reasoning_content_completes_when_visible_content_is_empty(self, tmp_path: Path):
+    def test_reasoning_content_completes_when_visible_content_is_empty(
+        self, tmp_path: Path
+    ):
         """The loop should use reasoning_content when LM Studio omits visible content."""
-        backend = _SequenceBackend([
-            ChatResponse(
-                message=Message(role="assistant", content=""),
-                usage=TokenUsage(prompt_tokens=1, completion_tokens=1, total_tokens=2),
-                finish_reason="stop",
-                reasoning_content="The answer is in reasoning content.",
-            )
-        ])
+        backend = _SequenceBackend(
+            [
+                ChatResponse(
+                    message=Message(role="assistant", content=""),
+                    usage=TokenUsage(
+                        prompt_tokens=1, completion_tokens=1, total_tokens=2
+                    ),
+                    finish_reason="stop",
+                    reasoning_content="The answer is in reasoning content.",
+                )
+            ]
+        )
 
         result = AgenticLoop().run(
             prompt="Explain the flow",
@@ -600,14 +706,18 @@ class TestAgenticLoopLMStudioCompatibility:
 
     def test_empty_length_response_does_not_count_as_completed(self, tmp_path: Path):
         """An empty length-truncated reply should not be accepted as a final answer."""
-        backend = _SequenceBackend([
-            ChatResponse(
-                message=Message(role="assistant", content=""),
-                usage=TokenUsage(prompt_tokens=1, completion_tokens=1, total_tokens=2),
-                finish_reason="length",
-                reasoning_content="Partial reasoning only",
-            )
-        ])
+        backend = _SequenceBackend(
+            [
+                ChatResponse(
+                    message=Message(role="assistant", content=""),
+                    usage=TokenUsage(
+                        prompt_tokens=1, completion_tokens=1, total_tokens=2
+                    ),
+                    finish_reason="length",
+                    reasoning_content="Partial reasoning only",
+                )
+            ]
+        )
 
         result = AgenticLoop().run(
             prompt="Explain the flow",
@@ -633,9 +743,12 @@ class TestOpenCodeRuntime:
             "argv",
             [
                 "bench_opencode.py",
-                "--repo", "/tmp/repo",
-                "--prompts", "/tmp/prompts.jsonl",
-                "--target", "mcp=http://localhost:4096",
+                "--repo",
+                "/tmp/repo",
+                "--prompts",
+                "/tmp/prompts.jsonl",
+                "--target",
+                "mcp=http://localhost:4096",
             ],
         )
         args = parse_opencode_args()
@@ -689,7 +802,9 @@ class TestOpenCodeRuntime:
         assert (canonical_dir / "result.json").exists()
         assert (canonical_dir / "conversation.json").exists()
         assert (canonical_dir / "tool_calls.json").exists()
-        payload = json.loads((out_dir / "results.jsonl").read_text(encoding="utf-8").strip())
+        payload = json.loads(
+            (out_dir / "results.jsonl").read_text(encoding="utf-8").strip()
+        )
         assert payload["mode"] == "mcp"
         assert payload["status"] == "dry_run"
 
@@ -712,7 +827,7 @@ class TestOpenCodeRuntime:
                     "callID": "call-1",
                     "state": {
                         "input": {"project": "/tmp/repo", "query": "main path"},
-                        "output": "{\"count\":1}",
+                        "output": '{"count":1}',
                         "time": {"start": 1000, "end": 1125},
                     },
                 },
@@ -731,7 +846,10 @@ class TestOpenCodeRuntime:
             },
             {
                 "type": "text",
-                "part": {"messageID": "msg-2", "text": "The main path starts in crates/core/main.rs."},
+                "part": {
+                    "messageID": "msg-2",
+                    "text": "The main path starts in crates/core/main.rs.",
+                },
             },
             {
                 "type": "step_finish",
@@ -743,7 +861,9 @@ class TestOpenCodeRuntime:
             },
         ]
 
-        conversation, tool_calls, final_answer, usage = normalize_opencode_events(events)
+        conversation, tool_calls, final_answer, usage = normalize_opencode_events(
+            events
+        )
 
         assert final_answer == "The main path starts in crates/core/main.rs."
         assert usage.prompt_tokens == 13
@@ -752,7 +872,7 @@ class TestOpenCodeRuntime:
         assert len(tool_calls) == 1
         assert tool_calls[0].tool_name == "trace_execution_path"
         assert tool_calls[0].arguments == {"project": "/tmp/repo", "query": "main path"}
-        assert tool_calls[0].result_bytes == len("{\"count\":1}".encode("utf-8"))
+        assert tool_calls[0].result_bytes == len('{"count":1}'.encode("utf-8"))
         assert tool_calls[0].latency_ms == 125.0
         assert len(conversation) == 3
         assert conversation[0].role == "assistant"
@@ -780,13 +900,17 @@ class TestOpenCodeRuntime:
                     "role": "assistant",
                     "content": "Let me inspect it.",
                     "tool_calls": [
-                        {"id": "call-1", "name": "trace_execution_path", "arguments": {"project": "/tmp/repo"}},
+                        {
+                            "id": "call-1",
+                            "name": "trace_execution_path",
+                            "arguments": {"project": "/tmp/repo"},
+                        },
                     ],
                     "tool_call_id": None,
                 },
                 {
                     "role": "tool",
-                    "content": "{\"count\":1}",
+                    "content": '{"count":1}',
                     "tool_calls": None,
                     "tool_call_id": "call-1",
                 },
@@ -884,7 +1008,9 @@ class _CaptureBackend:
 class TestAgenticLoopPromptGuidance:
     """Coverage for MCP-specific system prompt steering."""
 
-    def test_mcp_architecture_prompt_includes_orientation_guidance(self, tmp_path: Path):
+    def test_mcp_architecture_prompt_includes_orientation_guidance(
+        self, tmp_path: Path
+    ):
         backend = _CaptureBackend()
 
         result = AgenticLoop().run(
@@ -903,8 +1029,14 @@ class TestAgenticLoopPromptGuidance:
         system_prompt = backend.last_messages[0].content
         assert "Architecture prompt guidance:" in system_prompt
         assert "get_index_stats once" in system_prompt
-        assert "Use locate_code to find the central files after orientation." in system_prompt
-        assert "Do not read many crate root files just to build a package map." in system_prompt
+        assert (
+            "Use locate_code to find the central files after orientation."
+            in system_prompt
+        )
+        assert (
+            "Do not read many crate root files just to build a package map."
+            in system_prompt
+        )
         assert "Do not switch to generic read or glob" in system_prompt
 
     def test_mcp_symbol_prompt_includes_subsystem_stop_guidance(self, tmp_path: Path):
@@ -924,7 +1056,10 @@ class TestAgenticLoopPromptGuidance:
         assert backend.last_messages is not None
         system_prompt = backend.last_messages[0].content
         assert "Implementation lookup guidance:" in system_prompt
-        assert "Use one focused discovery call, then read the strongest two to four targets and answer." in system_prompt
+        assert (
+            "Use one focused discovery call, then read the strongest two to four targets and answer."
+            in system_prompt
+        )
         assert "stay inside that subsystem" in system_prompt
         assert "issue one sharper subsystem query" in system_prompt
 
@@ -946,7 +1081,10 @@ class TestAgenticLoopPromptGuidance:
         system_prompt = backend.last_messages[0].content
         assert "Enumeration guidance:" in system_prompt
         assert "identify the mechanism list first" in system_prompt
-        assert "Do not retry the same concept with multiple broad searches" in system_prompt
+        assert (
+            "Do not retry the same concept with multiple broad searches"
+            in system_prompt
+        )
         assert "Do not fan out into generic glob or raw file reads" in system_prompt
 
     def test_mcp_prompt_discourages_generic_file_tools(self, tmp_path: Path):
@@ -966,11 +1104,15 @@ class TestAgenticLoopPromptGuidance:
         assert backend.last_messages is not None
         system_prompt = backend.last_messages[0].content
         assert "Do not use generic read_file/read/read-style tools" in system_prompt
-        assert "Do not use generic list_directory/glob/search-style tools" in system_prompt
+        assert (
+            "Do not use generic list_directory/glob/search-style tools" in system_prompt
+        )
         assert "Do not use bash/shell tools for code lookup" in system_prompt
         assert "Generic file tools are escape hatches" in system_prompt
 
-    def test_mcp_cli_flow_prompt_discourages_generic_entrypoint_searches(self, tmp_path: Path):
+    def test_mcp_cli_flow_prompt_discourages_generic_entrypoint_searches(
+        self, tmp_path: Path
+    ):
         backend = _CaptureBackend()
 
         AgenticLoop().run(
@@ -988,10 +1130,15 @@ class TestAgenticLoopPromptGuidance:
         system_prompt = backend.last_messages[0].content
         assert "CLI flow guidance:" in system_prompt
         assert "Do not search for generic terms like main function" in system_prompt
-        assert "Prefer locate_code queries that name the concrete subsystem" in system_prompt
+        assert (
+            "Prefer locate_code queries that name the concrete subsystem"
+            in system_prompt
+        )
         assert "before using any generic read, glob, or shell tool" in system_prompt
 
-    def test_mcp_regex_path_prompt_discourages_directory_exploration(self, tmp_path: Path):
+    def test_mcp_regex_path_prompt_discourages_directory_exploration(
+        self, tmp_path: Path
+    ):
         backend = _CaptureBackend()
 
         AgenticLoop().run(
@@ -1029,7 +1176,10 @@ class TestAgenticLoopPromptGuidance:
         system_prompt = backend.last_messages[0].content
         assert "Ignore-subsystem guidance:" in system_prompt
         assert "Prefer read_code_unit line slices or symbol reads" in system_prompt
-        assert "Do not use shell listing or globbing once the main ignore files are known." in system_prompt
+        assert (
+            "Do not use shell listing or globbing once the main ignore files are known."
+            in system_prompt
+        )
 
 
 class TestBenchmarkRunnerResume:
@@ -1076,7 +1226,9 @@ class TestBenchmarkRunnerResume:
         resumed_runner.run(resumed_backend, _NullExecutor(), _NullExecutor())
 
         assert resumed_backend.calls == 0
-        results_lines = (out_dir / "results.jsonl").read_text(encoding="utf-8").splitlines()
+        results_lines = (
+            (out_dir / "results.jsonl").read_text(encoding="utf-8").splitlines()
+        )
         assert len(results_lines) == 1
         assert (out_dir / "run_manifest.json").exists()
 
@@ -1254,7 +1406,9 @@ class TestToolDefinitionLists:
             )
         ]
 
-        normalized = executor._normalize_arguments("trace_execution_path", {"query": "x"})
+        normalized = executor._normalize_arguments(
+            "trace_execution_path", {"query": "x"}
+        )
 
         assert normalized["project"] == "/tmp/repo"
         assert normalized["query"] == "x"
@@ -1264,8 +1418,9 @@ class TestToolDefinitionLists:
         executor = MCPExecutor()
         executor._process = object()
 
-        with patch.object(executor, "_check_process_alive"), patch.object(
-            executor, "_call_tool", side_effect=RuntimeError("boom")
+        with (
+            patch.object(executor, "_check_process_alive"),
+            patch.object(executor, "_call_tool", side_effect=RuntimeError("boom")),
         ):
             result = executor.execute("search_symbols", {"query": "needle"})
 
@@ -1306,7 +1461,9 @@ class TestClaimCategoryEnumeration:
 
     def test_claim_categories_no_duplicates(self):
         """CLAIM_CATEGORIES has no duplicate entries."""
-        assert len(ClaimReport.CLAIM_CATEGORIES) == len(set(ClaimReport.CLAIM_CATEGORIES))
+        assert len(ClaimReport.CLAIM_CATEGORIES) == len(
+            set(ClaimReport.CLAIM_CATEGORIES)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1320,12 +1477,14 @@ class TestHardwareDetection:
     def test_detect_cpu_returns_string_or_none(self):
         """_detect_cpu() returns a non-empty string or None (never raises)."""
         from bench.harness.framework.benchmark_runner import _detect_cpu
+
         result = _detect_cpu()
         assert result is None or (isinstance(result, str) and len(result) > 0)
 
     def test_detect_ram_gb_returns_float_or_none(self):
         """_detect_ram_gb() returns a positive float or None (never raises)."""
         from bench.harness.framework.benchmark_runner import _detect_ram_gb
+
         result = _detect_ram_gb()
         assert result is None or (isinstance(result, float) and result > 0)
 
@@ -1333,6 +1492,7 @@ class TestHardwareDetection:
         """On Linux, _detect_cpu() returns a non-None string."""
         import platform
         from bench.harness.framework.benchmark_runner import _detect_cpu
+
         if platform.system() == "Linux":
             result = _detect_cpu()
             assert result is not None, "_detect_cpu() should return a value on Linux"
@@ -1342,6 +1502,7 @@ class TestHardwareDetection:
         """On Linux, _detect_ram_gb() returns a positive float."""
         import platform
         from bench.harness.framework.benchmark_runner import _detect_ram_gb
+
         if platform.system() == "Linux":
             result = _detect_ram_gb()
             assert result is not None, "_detect_ram_gb() should return a value on Linux"
@@ -1351,6 +1512,7 @@ class TestHardwareDetection:
         """_detect_cpu() returns None gracefully when /proc/cpuinfo is absent."""
         from bench.harness.framework.benchmark_runner import _detect_cpu
         from pathlib import Path
+
         with patch.object(Path, "read_text", side_effect=OSError("no such file")):
             result = _detect_cpu()
             assert result is None
@@ -1359,6 +1521,7 @@ class TestHardwareDetection:
         """_detect_ram_gb() returns None gracefully when /proc/meminfo is absent."""
         from bench.harness.framework.benchmark_runner import _detect_ram_gb
         from pathlib import Path
+
         with patch.object(Path, "read_text", side_effect=OSError("no such file")):
             result = _detect_ram_gb()
             assert result is None

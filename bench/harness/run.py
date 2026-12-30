@@ -57,7 +57,9 @@ def _build_backend_factory(backend_type: str):
         def factory(request: RuntimeRequest) -> LMStudioBackend:
             return LMStudioBackend(
                 model=request.model_name,
-                base_url=os.environ.get("LMSTUDIO_BASE_URL", "http://127.0.0.1:1234/v1"),
+                base_url=os.environ.get(
+                    "LMSTUDIO_BASE_URL", "http://127.0.0.1:1234/v1"
+                ),
                 temperature=request.temperature,
                 max_tokens=request.context_window,
             )
@@ -176,7 +178,9 @@ def _resolve_inputs(args: argparse.Namespace) -> tuple[str, str, str, str, str]:
             if args.max_iterations is not None
             else suite.defaults.max_iterations
         )
-        timeout = args.timeout if args.timeout is not None else suite.defaults.timeout_seconds
+        timeout = (
+            args.timeout if args.timeout is not None else suite.defaults.timeout_seconds
+        )
         args.runs = runs
         args.mode = mode
         args.max_iterations = max_iterations
@@ -186,10 +190,18 @@ def _resolve_inputs(args: argparse.Namespace) -> tuple[str, str, str, str, str]:
         args.suite_manifest_path = str(suite_manifest_path)
         args.suite_id = suite_id
         args.scorer_version = suite.scorer.version
-        return str(repo_path), str(prompts_path), str(suite_manifest_path), suite_id, suite.scorer.version
+        return (
+            str(repo_path),
+            str(prompts_path),
+            str(suite_manifest_path),
+            suite_id,
+            suite.scorer.version,
+        )
 
     if not args.repo or not args.prompts:
-        raise SystemExit("--repo and --prompts are required when --suite is not provided")
+        raise SystemExit(
+            "--repo and --prompts are required when --suite is not provided"
+        )
 
     args.runs = args.runs if args.runs is not None else 3
     args.mode = args.mode or "both"

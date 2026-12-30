@@ -127,7 +127,9 @@ def _extract_inline_tool_calls(content: str) -> tuple[str, list[ToolCall]]:
         arguments: dict[str, Any] = {}
         for param_match in _INLINE_TOOL_PARAM_RE.finditer(match.group("body")):
             raw_value = param_match.group("value").strip()
-            arguments[param_match.group("name").strip()] = _coerce_inline_tool_value(raw_value)
+            arguments[param_match.group("name").strip()] = _coerce_inline_tool_value(
+                raw_value
+            )
         tool_calls.append(
             ToolCall(
                 id=str(uuid.uuid4()),
@@ -290,8 +292,7 @@ class OllamaBackend:
         usage = TokenUsage(
             prompt_tokens=data.get("prompt_eval_count", 0),
             completion_tokens=data.get("eval_count", 0),
-            total_tokens=data.get("prompt_eval_count", 0)
-            + data.get("eval_count", 0),
+            total_tokens=data.get("prompt_eval_count", 0) + data.get("eval_count", 0),
         )
 
         return ChatResponse(message=message, usage=usage)
@@ -463,9 +464,7 @@ class OpenRouterBackend:
                 f"OpenRouter API error ({exc.code}): {error_body}"
             ) from exc
         except (urllib.error.URLError, OSError) as exc:
-            raise ConnectionError(
-                "Cannot connect to OpenRouter API."
-            ) from exc
+            raise ConnectionError("Cannot connect to OpenRouter API.") from exc
 
     @staticmethod
     def parse_response(data: dict) -> ChatResponse:
@@ -491,7 +490,9 @@ class LMStudioBackend:
         self._max_tokens = max_tokens
         self._timeout = timeout
         self._api_key = os.environ.get("LMSTUDIO_API_KEY", "")
-        self._cooldown_seconds = float(os.environ.get("LMSTUDIO_COOLDOWN_SECONDS", "2.0"))
+        self._cooldown_seconds = float(
+            os.environ.get("LMSTUDIO_COOLDOWN_SECONDS", "2.0")
+        )
         self._last_request_at: float | None = None
 
         self._validate_model()
