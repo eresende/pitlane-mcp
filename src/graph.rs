@@ -811,7 +811,7 @@ fn module_matches(
         || stem.ends_with(&format!("/{module_path}/__init__"))
 }
 
-fn normalize_path(path: &std::path::Path) -> std::path::PathBuf {
+pub(crate) fn normalize_path(path: &std::path::Path) -> std::path::PathBuf {
     let mut normalized = std::path::PathBuf::new();
     for component in path.components() {
         match component {

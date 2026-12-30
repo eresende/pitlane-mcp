@@ -1,5 +1,6 @@
 pub mod bash;
 pub mod c;
+pub mod compile_commands;
 pub mod cpp;
 pub mod csharp;
 pub mod go;
