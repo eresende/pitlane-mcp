@@ -7,17 +7,19 @@ from pathlib import Path
 
 from bench.harness.framework.models import PromptRow
 
-VALID_CATEGORIES = frozenset({
-    "symbol_grounding",
-    "find_usages",
-    "find_tests",
-    "architecture",
-    "negative_control",
-    "token_efficiency_probe",
-    "search_quality_probe",
-    "graph_navigation_probe",
-    "semantic_search_probe",
-})
+VALID_CATEGORIES = frozenset(
+    {
+        "symbol_grounding",
+        "find_usages",
+        "find_tests",
+        "architecture",
+        "negative_control",
+        "token_efficiency_probe",
+        "search_quality_probe",
+        "graph_navigation_probe",
+        "semantic_search_probe",
+    }
+)
 
 REQUIRED_FIELDS = ("id", "category", "prompt")
 
@@ -25,7 +27,9 @@ REQUIRED_FIELDS = ("id", "category", "prompt")
 class PromptValidationError(Exception):
     """Raised when a JSONL prompt row is missing a required field."""
 
-    def __init__(self, line_number: int, field_name: str, message: str | None = None) -> None:
+    def __init__(
+        self, line_number: int, field_name: str, message: str | None = None
+    ) -> None:
         self.line_number = line_number
         self.field_name = field_name
         msg = message or f"Line {line_number}: missing required field '{field_name}'"
