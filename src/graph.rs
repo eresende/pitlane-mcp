@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod cpp;
+
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 
