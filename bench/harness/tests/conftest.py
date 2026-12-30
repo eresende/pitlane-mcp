@@ -38,8 +38,12 @@ class MockModelBackend:
         if responses is None:
             responses = [
                 ChatResponse(
-                    message=Message(role="assistant", content="mock answer", tool_calls=None),
-                    usage=TokenUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+                    message=Message(
+                        role="assistant", content="mock answer", tool_calls=None
+                    ),
+                    usage=TokenUsage(
+                        prompt_tokens=10, completion_tokens=5, total_tokens=15
+                    ),
                 )
             ]
         self._responses = responses
@@ -85,7 +89,7 @@ def temp_repo(tmp_path: Path) -> Path:
     py_file = tmp_path / "main.py"
     py_file.write_text(
         "def hello_world():\n"
-        "    \"\"\"Print a greeting.\"\"\"\n"
+        '    """Print a greeting."""\n'
         "    print('Hello, world!')\n"
         "\n"
         "class MyClass:\n"

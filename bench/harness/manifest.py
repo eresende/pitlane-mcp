@@ -92,8 +92,12 @@ def build_run_manifest(
     repo = Path(repo_path).resolve()
     prompt_set = Path(prompt_set_path).resolve()
     harness_root = Path(__file__).resolve().parents[2]
-    suite_manifest = Path(suite_manifest_path).resolve() if suite_manifest_path else None
-    created_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    suite_manifest = (
+        Path(suite_manifest_path).resolve() if suite_manifest_path else None
+    )
+    created_at = datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
 
     return RunManifest(
         schema_version="1",
@@ -138,4 +142,3 @@ def resolve_suite_paths(
     repo_path = _resolve_path(repo_override or suite.repo.path, suite_root)
     prompts_path = _resolve_path(prompts_override or suite.prompts.path, suite_root)
     return suite, suite_manifest_path, repo_path, prompts_path
-
