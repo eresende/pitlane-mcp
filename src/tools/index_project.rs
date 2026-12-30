@@ -619,6 +619,17 @@ pub(crate) fn is_index_up_to_date(
         return false;
     }
 
+    if meta.cpp_identity != crate::indexer::cpp::IDENTITY_VERSION
+        && meta.file_mtimes.keys().any(|file| {
+            Path::new(file)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| crate::indexer::CPP_EVIDENCE_EXTENSIONS.contains(&ext))
+        })
+    {
+        return false;
+    }
+
     for (path_str, stored_mtime) in &meta.file_mtimes {
         let path = Path::new(path_str);
         if !is_regular_file(path) {
@@ -732,6 +743,29 @@ mod tests {
 
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn old_cpp_identity_invalidates_only_projects_with_cpp_evidence() {
+        for (extension, stale) in [
+            ("cpp", true),
+            ("hpp", true),
+            ("cu", true),
+            ("c", false),
+            ("rs", false),
+        ] {
+            let dir = TempDir::new().unwrap();
+            std::fs::write(dir.path().join("api.h"), "void f();").unwrap();
+            std::fs::write(dir.path().join(format!("main.{extension}")), "").unwrap();
+            let mut meta = IndexMeta::new(dir.path());
+            meta.file_mtimes = current_file_mtimes(dir.path(), &[]).unwrap();
+            assert!(is_index_up_to_date(dir.path(), &meta, &[]));
+
+            let mut old = serde_json::to_value(&meta).unwrap();
+            old.as_object_mut().unwrap().remove("cpp_identity");
+            let old = serde_json::from_value(old).unwrap();
+            assert_eq!(is_index_up_to_date(dir.path(), &old, &[]), !stale);
+        }
+    }
 
     /// Helper: index a temp project to disk and return its path string.
     fn setup_project_on_disk(dir: &TempDir) -> String {

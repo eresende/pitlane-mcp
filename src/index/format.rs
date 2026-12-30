@@ -51,6 +51,9 @@ pub struct IndexMeta {
     /// the index: `.h` can produce different symbols under different rules.
     #[serde(default)]
     pub header_classification: u32,
+    /// C++ extraction rules can change independently of the binary schema.
+    #[serde(default)]
+    pub cpp_identity: u32,
     /// Bounded per-revision change log backing `get_index_changes` (issue #82).
     /// Oldest entries are dropped as new revisions are recorded.
     #[serde(default)]
@@ -69,7 +72,7 @@ pub struct RevisionChange {
     #[serde(default)]
     pub removed: Vec<String>,
     /// Symbol IDs present in both revisions whose defining file was reindexed
-    /// (content may or may not have changed; IDs are file/name/kind based).
+    /// (content may or may not have changed; the occurrence ID is stable).
     #[serde(default)]
     pub modified: Vec<String>,
     /// True if any list was capped and the entry is not exhaustive.
@@ -133,6 +136,7 @@ impl IndexMeta {
             effective_excludes: Vec::new(),
             revision: 0,
             header_classification: crate::indexer::HEADER_CLASSIFICATION_VERSION,
+            cpp_identity: crate::indexer::cpp::IDENTITY_VERSION,
             change_log: Vec::new(),
             repo_profile: RepoProfile::default(),
         }
