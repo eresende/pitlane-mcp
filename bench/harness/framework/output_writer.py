@@ -23,13 +23,21 @@ from pathlib import Path
 from typing import Any
 
 from bench.harness.resume import instance_dir
-from bench.harness.framework.models import BenchmarkConfig, Message, QualityRecord, RunResult, ToolCallRecord, TokenUsage
+from bench.harness.framework.models import (
+    BenchmarkConfig,
+    Message,
+    QualityRecord,
+    RunResult,
+    ToolCallRecord,
+    TokenUsage,
+)
 from bench.harness.schemas import RunManifest
 
 
 # ---------------------------------------------------------------------------
 # Serialization helpers
 # ---------------------------------------------------------------------------
+
 
 def _serialize_message(msg: Message) -> dict:
     d: dict[str, Any] = {"role": msg.role, "content": msg.content}
@@ -82,9 +90,7 @@ def _quality_record_to_dict(quality: QualityRecord) -> dict:
     return dataclasses.asdict(quality)
 
 
-def _run_result_to_flat_dict(
-    result: RunResult, quality: QualityRecord | None
-) -> dict:
+def _run_result_to_flat_dict(result: RunResult, quality: QualityRecord | None) -> dict:
     """Flatten a RunResult + optional QualityRecord into a single CSV row dict."""
     from bench.harness.framework.tool_mix import analyze_tool_mix
 
@@ -111,7 +117,9 @@ def _run_result_to_flat_dict(
         row["grounded_symbols_count"] = quality.grounded_symbols_count
         row["ungrounded_references_count"] = quality.ungrounded_references_count
         row["is_negative_correct"] = (
-            "" if quality.is_negative_correct is None else str(quality.is_negative_correct)
+            ""
+            if quality.is_negative_correct is None
+            else str(quality.is_negative_correct)
         )
         row["quality_score"] = quality.quality_score
     else:
@@ -151,6 +159,7 @@ _CSV_HEADERS = [
 # OutputWriter
 # ---------------------------------------------------------------------------
 
+
 class OutputWriter:
     """Writes benchmark outputs to a directory."""
 
@@ -182,7 +191,9 @@ class OutputWriter:
         """Write execution artifacts for one benchmark instance."""
         row = _run_result_to_dict(result)
 
-        raw_dir = instance_dir(self._out, result.prompt_id, result.mode, result.run_index)
+        raw_dir = instance_dir(
+            self._out, result.prompt_id, result.mode, result.run_index
+        )
         raw_dir.mkdir(parents=True, exist_ok=True)
 
         result_path = raw_dir / "result.json"
@@ -236,7 +247,9 @@ class OutputWriter:
         jsonl_path = self._out / "results.jsonl"
         with jsonl_path.open("w", encoding="utf-8") as f:
             for result in results:
-                f.write(json.dumps(_run_result_to_dict(result), ensure_ascii=False) + "\n")
+                f.write(
+                    json.dumps(_run_result_to_dict(result), ensure_ascii=False) + "\n"
+                )
 
     def write_csv_summary(
         self,
@@ -245,10 +258,7 @@ class OutputWriter:
     ) -> None:
         """Write results.csv with one row per RunResult."""
         csv_path = self._out / "results.csv"
-        rows = [
-            _run_result_to_flat_dict(r, q)
-            for r, q in zip(results, qualities)
-        ]
+        rows = [_run_result_to_flat_dict(r, q) for r, q in zip(results, qualities)]
         with csv_path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=_CSV_HEADERS)
             writer.writeheader()

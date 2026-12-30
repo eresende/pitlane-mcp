@@ -15,7 +15,9 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Run the pitlane benchmark harness.",
     )
     parser.add_argument("--repo", required=True, help="Path to the target repository.")
-    parser.add_argument("--prompts", required=True, help="Path to the JSONL prompt set.")
+    parser.add_argument(
+        "--prompts", required=True, help="Path to the JSONL prompt set."
+    )
     parser.add_argument("--model", required=True, help="Model name (e.g. qwen3:8b).")
     parser.add_argument("--out", required=True, help="Output directory for results.")
     parser.add_argument(

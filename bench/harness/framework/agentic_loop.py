@@ -62,19 +62,31 @@ def _render_evidence(conversation: list[Message]) -> str:
     return "\n\n".join(parts)
 
 
-def _synthesis_messages(system_prompt: str, prompt: str, conversation: list[Message],
-                        final_turn_prompt: str,
-                        max_evidence_chars: int = MAX_FINAL_TURN_EVIDENCE_CHARS) -> list[Message]:
+def _synthesis_messages(
+    system_prompt: str,
+    prompt: str,
+    conversation: list[Message],
+    final_turn_prompt: str,
+    max_evidence_chars: int = MAX_FINAL_TURN_EVIDENCE_CHARS,
+) -> list[Message]:
     """Build a tool-free synthesis request that still carries the evidence."""
     evidence = _render_evidence(conversation)
     if len(evidence) > max_evidence_chars:
         head = int(max_evidence_chars * 0.4)
-        evidence = (evidence[:head] + "\n\n[... evidence truncated in the middle ...]\n\n"
-                    + evidence[-(max_evidence_chars - head):])
-    content = (f"{prompt}\n\n## Evidence collected during the session\n\n"
-               f"{evidence or '(no tool evidence was collected)'}\n\n{final_turn_prompt}")
-    return [Message(role="system", content=system_prompt),
-            Message(role="user", content=content)]
+        evidence = (
+            evidence[:head]
+            + "\n\n[... evidence truncated in the middle ...]\n\n"
+            + evidence[-(max_evidence_chars - head) :]
+        )
+    content = (
+        f"{prompt}\n\n## Evidence collected during the session\n\n"
+        f"{evidence or '(no tool evidence was collected)'}\n\n{final_turn_prompt}"
+    )
+    return [
+        Message(role="system", content=system_prompt),
+        Message(role="user", content=content),
+    ]
+
 
 _SYSTEM_PROMPT = (
     "You are a code analysis assistant running inside a benchmark harness. "
@@ -294,7 +306,11 @@ class AgenticLoop:
                 # Check wall-clock timeout before each backend call
                 elapsed = time.perf_counter() - wall_start
                 if elapsed >= timeout_seconds:
-                    log.warning("    [iter %d] timeout before LLM call (%.1fs)", iteration, elapsed)
+                    log.warning(
+                        "    [iter %d] timeout before LLM call (%.1fs)",
+                        iteration,
+                        elapsed,
+                    )
                     status = "timeout"
                     break
 
@@ -307,14 +323,22 @@ class AgenticLoop:
                     # tool-role history: gateways may drop `tool` messages when
                     # no tools are declared, which would answer from no evidence.
                     request_messages = _synthesis_messages(
-                        system_prompt, prompt, conversation, final_turn_prompt,
-                        max_final_turn_chars)
+                        system_prompt,
+                        prompt,
+                        conversation,
+                        final_turn_prompt,
+                        max_final_turn_chars,
+                    )
                     # The marker stays in the local conversation so termination
                     # classification and wire audits can identify this turn.
                     conversation.append(Message(role="user", content=final_turn_prompt))
                 response = backend.chat(request_messages, [] if final_turn else tools)
-                log.debug("    [iter %d] LLM responded in %.1fs  tokens=%d",
-                          iteration, time.perf_counter() - t_llm, response.usage.total_tokens)
+                log.debug(
+                    "    [iter %d] LLM responded in %.1fs  tokens=%d",
+                    iteration,
+                    time.perf_counter() - t_llm,
+                    response.usage.total_tokens,
+                )
 
                 # Accumulate token usage
                 accumulated_usage = TokenUsage(
@@ -367,14 +391,22 @@ class AgenticLoop:
 
                 # Execute all tool calls (possibly parallel) in this response
                 for tc in assistant_msg.tool_calls:
-                    log.info("    [iter %d] tool: %s  args=%s",
-                             iteration, tc.name,
-                             str(tc.arguments)[:120])
+                    log.info(
+                        "    [iter %d] tool: %s  args=%s",
+                        iteration,
+                        tc.name,
+                        str(tc.arguments)[:120],
+                    )
                     tc_start = time.perf_counter()
                     result = executor.execute(tc.name, tc.arguments)
                     tc_latency_ms = (time.perf_counter() - tc_start) * 1000.0
-                    log.debug("    [iter %d] tool %s → %d bytes in %.0fms",
-                              iteration, tc.name, result.byte_size, tc_latency_ms)
+                    log.debug(
+                        "    [iter %d] tool %s → %d bytes in %.0fms",
+                        iteration,
+                        tc.name,
+                        result.byte_size,
+                        tc_latency_ms,
+                    )
 
                     tool_call_records.append(
                         ToolCallRecord(
@@ -397,7 +429,11 @@ class AgenticLoop:
                 # Check timeout after executing tools
                 elapsed = time.perf_counter() - wall_start
                 if elapsed >= timeout_seconds:
-                    log.warning("    [iter %d] timeout after tool calls (%.1fs)", iteration, elapsed)
+                    log.warning(
+                        "    [iter %d] timeout after tool calls (%.1fs)",
+                        iteration,
+                        elapsed,
+                    )
                     status = "timeout"
                     break
 

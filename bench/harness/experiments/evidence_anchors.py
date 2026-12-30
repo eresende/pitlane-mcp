@@ -21,6 +21,7 @@ direction of a relationship, and reporting that as recall would overstate it.
 Anchors are pinned by module hash in the run manifest and never appear in model
 prompts, so they cannot leak into the treatment.
 """
+
 from __future__ import annotations
 
 import re
@@ -40,48 +41,93 @@ VERSION = "evidence-anchors-v1"
 # recall without evidence.
 ANCHORS = {
     "symbol_ignore_logic": {
-        "ignore_rules": {"files": ["crates/ignore/src/gitignore.rs"],
-                         "symbols": ["Gitignore", "GitignoreBuilder"]},
-        "directory_traversal": {"files": ["crates/ignore/src/walk.rs"],
-                                "symbols": ["WalkBuilder"]},
-        "central_source_owners": {"files": ["crates/ignore/src/dir.rs", "crates/ignore/src/lib.rs"],
-                                  "symbols": ["Ignore"]},
+        "ignore_rules": {
+            "files": ["crates/ignore/src/gitignore.rs"],
+            "symbols": ["Gitignore", "GitignoreBuilder"],
+        },
+        "directory_traversal": {
+            "files": ["crates/ignore/src/walk.rs"],
+            "symbols": ["WalkBuilder"],
+        },
+        "central_source_owners": {
+            "files": ["crates/ignore/src/dir.rs", "crates/ignore/src/lib.rs"],
+            "symbols": ["Ignore"],
+        },
     },
     "symbol_cli_config_flow": {
-        "flag_parsing": {"files": ["crates/core/flags/parse.rs", "crates/core/flags/defs.rs"],
-                         "symbols": ["Parser", "parse_low"]},
-        "runtime_configuration": {"files": ["crates/core/flags/hiargs.rs", "crates/core/flags/lowargs.rs"],
-                                  "symbols": ["HiArgs", "LowArgs"]},
-        "search_execution": {"files": ["crates/core/search.rs"],
-                             "symbols": ["SearchWorkerBuilder"]},
-        "central_source_owners": {"files": ["crates/core/flags/mod.rs", "crates/core/flags/config.rs"],
-                                  "symbols": []},
+        "flag_parsing": {
+            "files": ["crates/core/flags/parse.rs", "crates/core/flags/defs.rs"],
+            "symbols": ["Parser", "parse_low"],
+        },
+        "runtime_configuration": {
+            "files": ["crates/core/flags/hiargs.rs", "crates/core/flags/lowargs.rs"],
+            "symbols": ["HiArgs", "LowArgs"],
+        },
+        "search_execution": {
+            "files": ["crates/core/search.rs"],
+            "symbols": ["SearchWorkerBuilder"],
+        },
+        "central_source_owners": {
+            "files": ["crates/core/flags/mod.rs", "crates/core/flags/config.rs"],
+            "symbols": [],
+        },
     },
     "graph_nav_call_chain": {
         "entry_dispatch": {"files": ["crates/core/main.rs"], "symbols": []},
-        "search_orchestration": {"files": ["crates/core/search.rs"],
-                                 "symbols": ["SearchWorkerBuilder"]},
-        "regex_execution": {"files": ["crates/regex/src/matcher.rs", "crates/searcher/src/searcher/mod.rs"],
-                            "symbols": ["RegexMatcher", "SearcherBuilder"]},
-        "output_writer": {"files": ["crates/printer/src/standard.rs"],
-                          "symbols": ["StandardBuilder"]},
+        "search_orchestration": {
+            "files": ["crates/core/search.rs"],
+            "symbols": ["SearchWorkerBuilder"],
+        },
+        "regex_execution": {
+            "files": [
+                "crates/regex/src/matcher.rs",
+                "crates/searcher/src/searcher/mod.rs",
+            ],
+            "symbols": ["RegexMatcher", "SearcherBuilder"],
+        },
+        "output_writer": {
+            "files": ["crates/printer/src/standard.rs"],
+            "symbols": ["StandardBuilder"],
+        },
     },
     "arch_package_map": {
-        "cli": {"files": ["crates/core/flags/parse.rs", "crates/core/flags/defs.rs"],
-                "symbols": ["Parser"]},
-        "traversal": {"files": ["crates/ignore/src/walk.rs"], "symbols": ["WalkBuilder"]},
-        "ignore": {"files": ["crates/ignore/src/gitignore.rs", "crates/ignore/src/dir.rs"],
-                   "symbols": ["Gitignore"]},
-        "regex_execution": {"files": ["crates/regex/src/matcher.rs"], "symbols": ["RegexMatcher"]},
-        "formatting": {"files": ["crates/printer/src/standard.rs", "crates/printer/src/json.rs"],
-                       "symbols": ["JSONBuilder"]},
-        "central_files": {"files": ["Cargo.toml", "crates/core/main.rs"], "symbols": []},
+        "cli": {
+            "files": ["crates/core/flags/parse.rs", "crates/core/flags/defs.rs"],
+            "symbols": ["Parser"],
+        },
+        "traversal": {
+            "files": ["crates/ignore/src/walk.rs"],
+            "symbols": ["WalkBuilder"],
+        },
+        "ignore": {
+            "files": ["crates/ignore/src/gitignore.rs", "crates/ignore/src/dir.rs"],
+            "symbols": ["Gitignore"],
+        },
+        "regex_execution": {
+            "files": ["crates/regex/src/matcher.rs"],
+            "symbols": ["RegexMatcher"],
+        },
+        "formatting": {
+            "files": ["crates/printer/src/standard.rs", "crates/printer/src/json.rs"],
+            "symbols": ["JSONBuilder"],
+        },
+        "central_files": {
+            "files": ["Cargo.toml", "crates/core/main.rs"],
+            "symbols": [],
+        },
     },
     "semantic_search_probe": {
-        "binary_detection": {"files": ["crates/searcher/src/line_buffer.rs", "crates/core/flags/defs.rs"],
-                             "symbols": ["BinaryDetection", "BinaryMode"]},
-        "binary_handling": {"files": ["crates/core/flags/hiargs.rs", "crates/core/search.rs"],
-                            "symbols": ["HiArgs"]},
+        "binary_detection": {
+            "files": [
+                "crates/searcher/src/line_buffer.rs",
+                "crates/core/flags/defs.rs",
+            ],
+            "symbols": ["BinaryDetection", "BinaryMode"],
+        },
+        "binary_handling": {
+            "files": ["crates/core/flags/hiargs.rs", "crates/core/search.rs"],
+            "symbols": ["HiArgs"],
+        },
         "source_owners": {"files": ["crates/printer/src/standard.rs"], "symbols": []},
     },
 }
@@ -110,6 +156,7 @@ UNANCHORED_FIELDS = {
 def module_sha256() -> str:
     """Hash of this anchor definition, recorded so a report is reproducible."""
     import hashlib
+
     return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
@@ -129,16 +176,23 @@ def verify(repo_path, task_ids=None):
     # review-only has to cover every component id, or recall would report a
     # different task than the reviewer scores.
     from bench.harness.experiments.task_quality import TASKS
+
     for task in tasks:
         expected = set(TASKS[task]["components"])
         covered = set(ANCHORS[task]) | set(REVIEW_ONLY.get(task, []))
         if covered != expected:
-            raise ValueError(f"Evidence anchors and rubric disagree for {task}: "
-                             f"missing {sorted(expected - covered)}, unknown {sorted(covered - expected)}")
+            raise ValueError(
+                f"Evidence anchors and rubric disagree for {task}: "
+                f"missing {sorted(expected - covered)}, unknown {sorted(covered - expected)}"
+            )
 
     _, source_files = _repository_index(repo)
-    wanted = [symbol for task in tasks for spec in ANCHORS[task].values()
-              for symbol in spec.get("symbols", [])]
+    wanted = [
+        symbol
+        for task in tasks
+        for spec in ANCHORS[task].values()
+        for symbol in spec.get("symbols", [])
+    ]
     absent = _missing_symbols(wanted, source_files)
 
     problems = []
@@ -154,10 +208,17 @@ def verify(repo_path, task_ids=None):
                 if symbol in absent:
                     problems.append(f"{task}/{component}: symbol {symbol} not found")
     if problems:
-        raise ValueError("Evidence anchors do not match the snapshot: " + "; ".join(problems))
-    return {"version": VERSION, "module_sha256": module_sha256(), "verified": True,
-            "tasks": sorted(tasks), "files_checked": files_checked,
-            "symbols_checked": symbols_checked}
+        raise ValueError(
+            "Evidence anchors do not match the snapshot: " + "; ".join(problems)
+        )
+    return {
+        "version": VERSION,
+        "module_sha256": module_sha256(),
+        "verified": True,
+        "tasks": sorted(tasks),
+        "files_checked": files_checked,
+        "symbols_checked": symbols_checked,
+    }
 
 
 def assess(task_id, answer, repo_path):
@@ -178,20 +239,29 @@ def assess(task_id, answer, repo_path):
     anchors_total = anchors_matched = 0
     for component, anchor in spec.items():
         matched = [f for f in anchor.get("files", []) if f in cited]
-        matched += [s for s in anchor.get("symbols", [])
-                    if re.search(r"\b" + re.escape(s) + r"\b", answer or "")]
+        matched += [
+            s
+            for s in anchor.get("symbols", [])
+            if re.search(r"\b" + re.escape(s) + r"\b", answer or "")
+        ]
         total = len(anchor.get("files", [])) + len(anchor.get("symbols", []))
         anchors_total += total
         anchors_matched += len(matched)
         components_covered += 1 if matched else 0
-        details[component] = {"anchors": total, "matched": matched, "covered": bool(matched)}
+        details[component] = {
+            "anchors": total,
+            "matched": matched,
+            "covered": bool(matched),
+        }
     return {
         "evidence_component_matched": components_covered,
         "evidence_component_count": len(spec),
         "evidence_component_recall": components_covered / len(spec),
         "evidence_anchor_matched": anchors_matched,
         "evidence_anchor_count": anchors_total,
-        "evidence_anchor_recall": anchors_matched / anchors_total if anchors_total else None,
+        "evidence_anchor_recall": anchors_matched / anchors_total
+        if anchors_total
+        else None,
         "evidence_review_only": list(REVIEW_ONLY.get(task_id, [])),
         "evidence_details": details,
     }
@@ -220,6 +290,8 @@ def _missing_symbols(symbols, source_files):
         except OSError:
             continue
         for symbol in wanted:
-            if symbol not in found and re.search(r"\b" + re.escape(symbol) + r"\b", text):
+            if symbol not in found and re.search(
+                r"\b" + re.escape(symbol) + r"\b", text
+            ):
                 found.add(symbol)
     return set(wanted) - found

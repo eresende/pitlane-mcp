@@ -95,9 +95,7 @@ class BaselineExecutor:
             ),
             ToolDef(
                 name="list_directory",
-                description=(
-                    "List files in a directory with optional glob filtering."
-                ),
+                description=("List files in a directory with optional glob filtering."),
                 parameters={
                     "type": "object",
                     "properties": {
@@ -149,7 +147,7 @@ class BaselineExecutor:
 
     def startup(self, repo_path: str) -> None:
         """Store the repository path for tool execution."""
-        self._repo_path = Path(repo_path)
+        self._repo_path = Path(repo_path).resolve()
 
     def shutdown(self) -> None:
         """No-op for baseline executor."""
@@ -158,12 +156,24 @@ class BaselineExecutor:
     # Private tool implementations
     # ------------------------------------------------------------------
 
+    def _resolve_path(self, path: str) -> Path:
+        """Validate an explicit tool path before reading or enumerating it."""
+        assert self._repo_path is not None
+        target = (self._repo_path / path).resolve()
+        if not target.is_relative_to(self._repo_path):
+            raise ValueError("Path is outside the repository")
+        # Missing paths and invalid intermediate components must fail before
+        # glob or walk can report an empty result.
+        target.stat()
+        return target
+
     def _read_file(self, arguments: dict) -> str:
         """Read a file relative to the repo root."""
-        rel_path = arguments["path"]
-        full_path = self._repo_path / rel_path  # type: ignore[operator]
+        full_path = self._resolve_path(arguments["path"])
         content = full_path.read_text(encoding="utf-8")
-        _MAX_CHARS = 40_000  # ~10k tokens, fits in 8k context with room for conversation
+        _MAX_CHARS = (
+            40_000  # ~10k tokens, fits in 8k context with room for conversation
+        )
         if len(content) > _MAX_CHARS:
             return content[:_MAX_CHARS] + f"\n[truncated: file is {len(content)} chars]"
         return content
@@ -171,14 +181,7 @@ class BaselineExecutor:
     def _grep_search(self, arguments: dict) -> str:
         """Regex search in a file or directory, returning matching lines."""
         pattern = arguments["pattern"]
-        search_path = arguments.get("path", "")
-        repo_resolved = self._repo_path.resolve()  # type: ignore[union-attr]
-        base = (repo_resolved / search_path).resolve()
-        if not base.is_relative_to(repo_resolved):
-            raise ValueError("Search path is outside the repository")
-        # stat raises for missing paths and invalid intermediate components. Neither
-        # should be silently reported as a successful search with no matches.
-        base.stat()
+        base = self._resolve_path(arguments.get("path", ""))
         single_file = base.is_file()
         if not single_file and not base.is_dir():
             raise ValueError("Search path must be a regular file or directory")
@@ -188,10 +191,14 @@ class BaselineExecutor:
         _MAX_FILE_BYTES = 512 * 1024  # skip files larger than 512 KB
         _MAX_MATCHES = 200  # cap results to keep context window manageable
 
-        paths = (base,) if single_file else (
-            Path(root) / fname
-            for root, _dirs, files in os.walk(base)
-            for fname in sorted(files)
+        paths = (
+            (base,)
+            if single_file
+            else (
+                Path(root) / fname
+                for root, _dirs, files in os.walk(base)
+                for fname in sorted(files)
+            )
         )
         for fpath in paths:
             try:
@@ -206,27 +213,20 @@ class BaselineExecutor:
                 continue
             for line_no, line in enumerate(text.splitlines(), start=1):
                 if compiled.search(line):
-                    rel = fpath.relative_to(repo_resolved)
+                    rel = fpath.relative_to(self._repo_path)  # type: ignore[arg-type]
                     matches.append(f"{rel}:{line_no}:{line}")
                     if len(matches) >= _MAX_MATCHES:
-                        return "\n".join(matches) + f"\n[truncated: more than {_MAX_MATCHES} matches]"
+                        return (
+                            "\n".join(matches)
+                            + f"\n[truncated: more than {_MAX_MATCHES} matches]"
+                        )
 
         return "\n".join(matches) if matches else "No matches found."
 
     def _list_directory(self, arguments: dict) -> str:
         """List directory contents with optional glob, jailed to repo root."""
-        rel_path = arguments.get("path", "")
+        base = self._resolve_path(arguments.get("path", ""))
         glob_pattern = arguments.get("glob", "*")
-        if rel_path:
-            candidate = (self._repo_path / rel_path).resolve()  # type: ignore[operator]
-            repo_resolved = self._repo_path.resolve()  # type: ignore[union-attr]
-            try:
-                candidate.relative_to(repo_resolved)
-                base = candidate
-            except ValueError:
-                base = repo_resolved
-        else:
-            base = self._repo_path  # type: ignore[assignment]
 
         entries = sorted(base.glob(glob_pattern))
         lines = [str(e.relative_to(self._repo_path)) for e in entries]  # type: ignore[arg-type]

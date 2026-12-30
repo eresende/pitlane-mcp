@@ -75,8 +75,22 @@ _NEGATION_PHRASES = [
 
 # Source file extensions to search for symbols
 _SOURCE_EXTENSIONS = {
-    ".py", ".rs", ".go", ".ts", ".js", ".java", ".c", ".cpp", ".h", ".hpp",
-    ".rb", ".cs", ".swift", ".kt", ".lua", ".sh",
+    ".py",
+    ".rs",
+    ".go",
+    ".ts",
+    ".js",
+    ".java",
+    ".c",
+    ".cpp",
+    ".h",
+    ".hpp",
+    ".rb",
+    ".cs",
+    ".swift",
+    ".kt",
+    ".lua",
+    ".sh",
 }
 
 
@@ -126,10 +140,14 @@ class QualityScorer:
         is_negative_correct: bool | None = None
         if category == "negative_control":
             answer_lower = answer.lower()
-            is_negative_correct = any(phrase in answer_lower for phrase in _NEGATION_PHRASES)
+            is_negative_correct = any(
+                phrase in answer_lower for phrase in _NEGATION_PHRASES
+            )
 
         # --- Quality score: precision scaled by a citation floor ---
-        precision = min(1.0, total_grounded / total_extracted) if total_extracted else 0.0
+        precision = (
+            min(1.0, total_grounded / total_extracted) if total_extracted else 0.0
+        )
         citation_factor = min(1.0, distinct_grounded / MIN_GROUNDED_CITATIONS)
         quality_score = precision * citation_factor
 
@@ -164,7 +182,9 @@ def _repository_index(repo: Path) -> tuple[dict[str, list[str]], list[Path]]:
 
 def _extract_file_references(answer: str) -> list[str]:
     """Extract distinct file references, preserving first-seen order."""
-    return list(dict.fromkeys(_FILE_PATH_RE.findall(answer) + _BARE_FILE_RE.findall(answer)))
+    return list(
+        dict.fromkeys(_FILE_PATH_RE.findall(answer) + _BARE_FILE_RE.findall(answer))
+    )
 
 
 def _extract_symbols(answer: str) -> list[str]:
@@ -174,7 +194,9 @@ def _extract_symbols(answer: str) -> list[str]:
     return list(dict.fromkeys(camel + snake))
 
 
-def _resolve_file(reference: str, repo: Path, by_basename: dict[str, list[str]]) -> tuple[str | None, int]:
+def _resolve_file(
+    reference: str, repo: Path, by_basename: dict[str, list[str]]
+) -> tuple[str | None, int]:
     """Resolve one reference to a repository-relative path.
 
     Returns (resolved_path_or_None, ambiguous_flag). A bare name matching more
