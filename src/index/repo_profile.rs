@@ -506,6 +506,7 @@ mod tests {
     fn make_symbol(file: &str, name: &str) -> Symbol {
         let path = std::path::PathBuf::from(file);
         Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: make_symbol_id(&path, name, &SymbolKind::Function),
             name: name.to_string(),
             qualified: format!("crate::{name}"),

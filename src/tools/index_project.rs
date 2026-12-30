@@ -609,7 +609,7 @@ pub(crate) fn is_index_up_to_date(
     if meta.project_path != project_path.display().to_string() {
         return false;
     }
-    if meta.version != 6 {
+    if meta.version != crate::index::format::INDEX_SCHEMA_VERSION {
         return false;
     }
     // Indexes built before the header classifier (or under a different one)
@@ -702,11 +702,18 @@ pub fn load_project_index(project: &str) -> anyhow::Result<Arc<SymbolIndex>> {
         .into());
     }
 
+    let meta = crate::index::format::load_meta(&idx_dir.join("meta.json")).ok();
+    if meta
+        .as_ref()
+        .is_some_and(|meta| meta.version != crate::index::format::INDEX_SCHEMA_VERSION)
+    {
+        return Err(ToolError::ProjectNotIndexed {
+            project: project.to_string(),
+        }
+        .into());
+    }
     let mut index = crate::index::format::load_index(&index_path)?;
-    // Surface the persisted revision (issue #82); default 0 for pre-revision indexes.
-    index.revision = crate::index::format::load_meta(&idx_dir.join("meta.json"))
-        .map(|meta| meta.revision)
-        .unwrap_or(0);
+    index.revision = meta.map_or(0, |meta| meta.revision);
     let before = index.symbol_count();
     index.symbols.retain(|_, sym| {
         let Ok(Some(canonical_file)) = canonical_regular_file(sym.file.as_ref()) else {
@@ -893,6 +900,7 @@ mod tests {
         let rel = Path::new("linked_secret.rs");
         let id = make_symbol_id(rel, "outside_secret", &SymbolKind::Function);
         index.insert(Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: id.clone(),
             name: "outside_secret".to_string(),
             qualified: "outside_secret".to_string(),

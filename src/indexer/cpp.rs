@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use tree_sitter::{Node, Tree};
 
-use crate::indexer::language::{make_symbol_id, Language, LanguageParser, Symbol, SymbolKind};
+use super::c_family::{declaration_signature, header_node, is_forward, is_function, occurrence_id};
+use crate::indexer::language::{Language, LanguageParser, Symbol, SymbolKind, SymbolRole};
 
 /// Bump when C++ extraction changes which symbols or identities are persisted.
-pub const IDENTITY_VERSION: u32 = 1;
+pub const IDENTITY_VERSION: u32 = 2;
 
 pub struct CppParser;
 
@@ -44,13 +45,7 @@ fn node_text<'a>(source: &'a [u8], node: Node) -> &'a str {
 /// Keep the entire syntactic header, including template parameters and
 /// qualifiers. Constructor initializers and function bodies are implementation.
 fn signature(source: &[u8], node: Node) -> String {
-    let mut start = node;
-    while let Some(parent) = start
-        .parent()
-        .filter(|n| n.kind() == "template_declaration")
-    {
-        start = parent;
-    }
+    let start = header_node(node);
     let mut cursor = node.walk();
     let end = node
         .children(&mut cursor)
@@ -64,6 +59,8 @@ fn signature(source: &[u8], node: Node) -> String {
         .map_or(node.end_byte(), |child| child.start_byte());
     String::from_utf8_lossy(&source[start.start_byte()..end])
         .trim()
+        .trim_end_matches(';')
+        .trim_end()
         .to_owned()
 }
 
@@ -168,6 +165,16 @@ fn declarator_name(source: &[u8], node: Node) -> Option<(String, String)> {
                 node_text(source, node).to_owned(),
             ))
         }
+        "operator_cast" => {
+            let mut inner = node.child_by_field_name("declarator")?;
+            while inner.kind() != "abstract_function_declarator" {
+                inner = inner.child_by_field_name("declarator")?;
+            }
+            let name = String::from_utf8_lossy(&source[node.start_byte()..inner.start_byte()])
+                .trim()
+                .to_owned();
+            Some((name.clone(), name))
+        }
         "destructor_name" | "operator_name" => {
             let name = node_text(source, node).to_string();
             Some((name.clone(), name))
@@ -193,14 +200,51 @@ struct Extractor<'a> {
 
 impl Extractor<'_> {
     fn push(&mut self, node: Node, name: String, qualified: String, kind: SymbolKind) {
-        let header = signature(self.source, node);
-        let id = make_symbol_id(&self.file, &qualified, &kind);
-        let digest = blake3::hash(header.as_bytes()).to_hex();
-        let key = format!("{id}@{}", &digest[..32]);
-        let ordinal = self.occurrences.entry(key.clone()).or_default();
-        *ordinal += 1;
-        let id = format!("{key}:{ordinal}");
+        let role = if (matches!(
+            kind,
+            SymbolKind::Class | SymbolKind::Struct | SymbolKind::Enum
+        ) && node.child_by_field_name("body").is_none())
+            || (node.kind() == "function_definition"
+                && node
+                    .named_children(&mut node.walk())
+                    .any(|n| n.kind() == "pure_virtual_clause"))
+        {
+            SymbolRole::Declaration
+        } else {
+            SymbolRole::Definition
+        };
+        self.push_header(
+            node,
+            name,
+            qualified,
+            kind,
+            role,
+            signature(self.source, node),
+        );
+    }
 
+    fn push_header(
+        &mut self,
+        node: Node,
+        name: String,
+        qualified: String,
+        kind: SymbolKind,
+        role: SymbolRole,
+        header: String,
+    ) {
+        let id = occurrence_id(
+            &mut self.occurrences,
+            &self.file,
+            &qualified,
+            &kind,
+            role,
+            &header,
+        );
+        let start = if role == SymbolRole::Declaration {
+            header_node(node)
+        } else {
+            node
+        };
         let is_type = matches!(kind, SymbolKind::Class | SymbolKind::Struct);
         let (byte_end, line_end) = if is_type {
             class_symbol_end(self.source, node)
@@ -208,15 +252,16 @@ impl Extractor<'_> {
             (node.end_byte(), node.end_position().row as u32 + 1)
         };
         self.symbols.push(Symbol {
+            role,
             id,
             name,
             qualified,
             kind,
             language: Language::Cpp,
             file: self.file.clone(),
-            byte_start: node.start_byte(),
+            byte_start: start.start_byte(),
             byte_end,
-            line_start: node.start_position().row as u32 + 1,
+            line_start: start.start_position().row as u32 + 1,
             line_end,
             signature: Some(header),
             doc: is_type
@@ -227,10 +272,40 @@ impl Extractor<'_> {
 
     fn visit(&mut self, node: Node, scope: &str, in_class: bool) {
         match node.kind() {
+            "declaration" | "field_declaration" => {
+                if let Some(ty) = node.child_by_field_name("type") {
+                    self.visit(ty, scope, in_class);
+                }
+                let mut cursor = node.walk();
+                for decl in node
+                    .children_by_field_name("declarator", &mut cursor)
+                    .filter(|n| is_function(*n))
+                {
+                    let Some((simple, name)) = declarator_name(self.source, decl) else {
+                        continue;
+                    };
+                    let kind = if in_class || name.contains("::") {
+                        SymbolKind::Method
+                    } else {
+                        SymbolKind::Function
+                    };
+                    self.push_header(
+                        node,
+                        simple,
+                        qualify(scope, &name),
+                        kind,
+                        SymbolRole::Declaration,
+                        declaration_signature(self.source, node, decl),
+                    );
+                }
+            }
             "function_definition" | "type_definition" => {
                 let Some(decl) = node.child_by_field_name("declarator") else {
                     return;
                 };
+                if node.kind() == "function_definition" && !is_function(decl) {
+                    return;
+                }
                 let Some((simple, name)) = declarator_name(self.source, decl) else {
                     return;
                 };
@@ -266,6 +341,9 @@ impl Extractor<'_> {
                     SymbolKind::Struct
                 };
                 let body = node.child_by_field_name("body");
+                if body.is_none() && !is_forward(node) {
+                    return;
+                }
                 let qualified = if let Some(name) = node.child_by_field_name("name") {
                     let Some((simple, name)) = declarator_name(self.source, name) else {
                         return;
@@ -286,10 +364,10 @@ impl Extractor<'_> {
                 }
             }
             "enum_specifier" => {
-                if let (Some(name), Some(_)) = (
-                    node.child_by_field_name("name"),
-                    node.child_by_field_name("body"),
-                ) {
+                if node.child_by_field_name("body").is_none() && !is_forward(node) {
+                    return;
+                }
+                if let Some(name) = node.child_by_field_name("name") {
                     let name = node_text(self.source, name);
                     self.push(
                         node,
@@ -328,6 +406,89 @@ mod tests {
             .unwrap();
         let tree = parser.parse(source, None).unwrap();
         CppParser.extract_symbols(source, &tree, Path::new("test.cpp"))
+    }
+
+    #[test]
+    fn header_declarations_preserve_scope_signatures_and_occurrences() {
+        let source = r#"namespace api {
+class Handle;
+template<class T> struct Box;
+enum class State : int;
+struct Reader {
+    struct Result;
+    Reader();
+    virtual ~Reader() = 0;
+    virtual int read(
+        int value) const & noexcept = 0;
+    int read(double value);
+    int operator()(int);
+    explicit operator bool() const;
+    int (*callback)(int);
+    void reset() = delete;
+};
+template<class T>
+T convert(T value);
+#ifdef FEATURE
+void run(int);
+#else
+void run(int);
+#endif
+void run(int) {}
+void (*handler)(int);
+struct Other *value;
+}"#;
+        let symbols = parse_and_extract(source.as_bytes());
+        let names: Vec<_> = symbols.iter().map(|s| s.qualified.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "api::Handle",
+                "api::Box",
+                "api::State",
+                "api::Reader",
+                "api::Reader::Result",
+                "api::Reader::Reader",
+                "api::Reader::~Reader",
+                "api::Reader::read",
+                "api::Reader::read",
+                "api::Reader::operator()",
+                "api::Reader::operator bool",
+                "api::Reader::reset",
+                "api::convert",
+                "api::run",
+                "api::run",
+                "api::run"
+            ]
+        );
+        for (i, sym) in symbols.iter().enumerate() {
+            assert_eq!(sym.language, Language::Cpp);
+            assert_eq!(
+                sym.role,
+                if [3, 11, 15].contains(&i) {
+                    SymbolRole::Definition
+                } else {
+                    SymbolRole::Declaration
+                }
+            );
+        }
+        assert_eq!(symbols[7].kind, SymbolKind::Method);
+        assert_eq!(
+            symbols[7].signature.as_deref(),
+            Some("virtual int read(\n        int value) const & noexcept = 0")
+        );
+        assert_eq!(symbols[12].kind, SymbolKind::Function);
+        assert_eq!(
+            symbols[12].signature.as_deref(),
+            Some("template<class T>\nT convert(T value)")
+        );
+        assert_eq!(symbols[12].line_start, 17);
+        let shifted = parse_and_extract(format!("// unrelated\n{source}").as_bytes());
+        let mut index = crate::index::SymbolIndex::new();
+        for (old, new) in symbols.iter().zip(&shifted) {
+            assert_eq!(old.id, new.id);
+            index.insert(old.clone());
+        }
+        assert_eq!(index.symbol_count(), symbols.len());
     }
 
     #[test]

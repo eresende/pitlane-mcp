@@ -69,6 +69,7 @@ fn push_symbol(
     let start_pos = node.start_position();
     let end_pos = node.end_position();
     symbols.push(Symbol {
+        role: crate::indexer::language::SymbolRole::Unknown,
         id,
         name,
         qualified,

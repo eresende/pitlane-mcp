@@ -813,6 +813,7 @@ mod tests {
         let file_b = Arc::new(PathBuf::from("/project/b.rs"));
 
         let sym_a = Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: "sym_a".to_string(),
             name: "func_a".to_string(),
             qualified: "mod::func_a".to_string(),
@@ -827,6 +828,7 @@ mod tests {
             doc: None,
         };
         let sym_b = Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: "sym_b".to_string(),
             name: "func_b".to_string(),
             qualified: "mod::func_b".to_string(),
@@ -929,6 +931,7 @@ mod tests {
             doc in option::of("\\PC+"),
         ) {
             let sym = crate::indexer::language::Symbol {
+                role: crate::indexer::language::SymbolRole::Unknown,
                 id: "test-id".to_string(),
                 name: name.clone(),
                 qualified: qualified.clone(),
@@ -1220,6 +1223,7 @@ mod tests {
             let mut index = SymbolIndex::new();
             for i in 0..n {
                 let sym = crate::indexer::language::Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id: format!("sym-{i}"),
                     name: format!("sym{i}"),
                     qualified: format!("mod::sym{i}"),
@@ -1286,6 +1290,7 @@ mod tests {
     fn make_symbol(file: std::sync::Arc<PathBuf>, id: &str, name: &str) -> Symbol {
         let len = std::fs::metadata(file.as_ref()).unwrap().len() as usize;
         Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: id.to_string(),
             name: name.to_string(),
             qualified: name.to_string(),

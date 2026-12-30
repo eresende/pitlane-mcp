@@ -170,6 +170,7 @@ mod tests {
         let path = PathBuf::from(file);
         let id = make_symbol_id(&path, name, &kind);
         Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id,
             name: name.to_string(),
             qualified: name.to_string(),

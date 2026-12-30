@@ -212,6 +212,7 @@ mod tests {
 
     fn symbol(file: Arc<PathBuf>) -> Symbol {
         Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: "src/cache.rs::allocate#function".into(),
             name: "allocate".into(),
             qualified: "kv_cache::allocate".into(),
