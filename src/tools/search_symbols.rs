@@ -467,6 +467,7 @@ pub async fn search_symbols(params: SearchSymbolsParams) -> anyhow::Result<Value
                             "name": sym.name,
                             "qualified": sym.qualified,
                             "kind": sym.kind.to_string(),
+                            "role": sym.role,
                             "language": sym.language.to_string(),
                             "file": sym.file.to_string_lossy().replace('\\', "/"),
                             "line_start": sym.line_start,
@@ -618,6 +619,7 @@ pub async fn search_symbols(params: SearchSymbolsParams) -> anyhow::Result<Value
                         "name": sym.name,
                         "qualified": sym.qualified,
                         "kind": sym.kind.to_string(),
+                        "role": sym.role,
                         "language": sym.language.to_string(),
                         "file": sym.file.to_string_lossy().replace('\\', "/"),
                         "path_role": role_label(role_by_path(
@@ -733,6 +735,7 @@ pub async fn search_symbols(params: SearchSymbolsParams) -> anyhow::Result<Value
                     "name": sym.name,
                     "qualified": sym.qualified,
                     "kind": sym.kind.to_string(),
+                    "role": sym.role,
                     "language": sym.language.to_string(),
                     "file": sym.file.to_string_lossy().replace('\\', "/"),
                     "path_role": role_label(role_by_path(
@@ -824,6 +827,7 @@ pub async fn search_symbols(params: SearchSymbolsParams) -> anyhow::Result<Value
                         "name": sym.name,
                         "qualified": sym.qualified,
                         "kind": sym.kind.to_string(),
+                        "role": sym.role,
                         "language": sym.language.to_string(),
                         "file": sym.file.to_string_lossy().replace('\\', "/"),
                         "path_role": role_label(role_by_path(
@@ -958,6 +962,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         std::fs::create_dir_all(dir.path().join("services")).unwrap();
         let auth_sym = Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: "auth.py::authenticate#function".into(),
             name: "authenticate".into(),
             qualified: "authenticate".into(),
@@ -972,6 +977,7 @@ mod tests {
             doc: None,
         };
         let other_sym = Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: "services/other.py::authenticate#function".into(),
             name: "authenticate".into(),
             qualified: "authenticate".into(),
@@ -1036,6 +1042,7 @@ mod tests {
 
     fn make_symbol(id: &str, name: &str, file: &str, line_start: u32) -> Symbol {
         Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: id.to_string(),
             name: name.to_string(),
             qualified: format!("crate::{name}"),

@@ -214,6 +214,7 @@ mod tests {
 
     fn symbol(file: &str, qualified: &str) -> Symbol {
         Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: format!("{file}::{qualified}#method"),
             name: qualified.rsplit("::").next().unwrap().into(),
             qualified: qualified.into(),

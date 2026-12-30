@@ -148,6 +148,7 @@ fn extract_from_node(
                 let end_pos = node.end_position();
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name,
                     qualified,
@@ -173,6 +174,7 @@ fn extract_from_node(
                 let (byte_end, line_end) = class_symbol_end(source, node);
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name: name.clone(),
                     qualified: name.clone(),
