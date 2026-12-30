@@ -8,7 +8,12 @@ import json
 from pathlib import Path
 
 from bench.harness.framework.claim_report import ClaimReport
-from bench.harness.framework.models import BenchmarkConfig, PromptRow, QualityRecord, RunResult
+from bench.harness.framework.models import (
+    BenchmarkConfig,
+    PromptRow,
+    QualityRecord,
+    RunResult,
+)
 from bench.harness.framework.output_writer import OutputWriter
 from bench.harness.framework.prompt_loader import load_prompts
 from bench.harness.resume import load_all_instance_artifacts
@@ -53,7 +58,9 @@ def _load_scorer(name: str) -> DefaultAnswerScorer:
     return DefaultAnswerScorer()
 
 
-def grade_run(run_dir: str | Path, *, scorer_name: str = "default") -> tuple[list[RunResult], list[QualityRecord | None]]:
+def grade_run(
+    run_dir: str | Path, *, scorer_name: str = "default"
+) -> tuple[list[RunResult], list[QualityRecord | None]]:
     run_path = Path(run_dir).resolve()
     config = _load_config(run_path)
     prompts = _load_prompts(config)
@@ -77,12 +84,18 @@ def grade_run(run_dir: str | Path, *, scorer_name: str = "default") -> tuple[lis
     writer.write_claim_report(report.generate(results, qualities, prompts, config))
 
     # Generate tool-mix analysis for with-mcp runs.
-    from bench.harness.framework.tool_mix import analyze_tool_mix_batch, format_tool_mix_report
+    from bench.harness.framework.tool_mix import (
+        analyze_tool_mix_batch,
+        format_tool_mix_report,
+    )
+
     tool_mix_summaries = analyze_tool_mix_batch(results)
     if tool_mix_summaries:
         tool_mix_path = run_path / "tool_mix.json"
         tool_mix_path.write_text(
-            json.dumps([s.to_dict() for s in tool_mix_summaries], indent=2, ensure_ascii=False),
+            json.dumps(
+                [s.to_dict() for s in tool_mix_summaries], indent=2, ensure_ascii=False
+            ),
             encoding="utf-8",
         )
         tool_mix_report_path = run_path / "tool_mix_report.md"

@@ -38,4 +38,3 @@ class LocalAgenticRuntime:
             prompt_ids=request.prompt_ids,
         )
         runner.run(backend, MCPExecutor(), BaselineExecutor())
-

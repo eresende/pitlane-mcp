@@ -64,7 +64,9 @@ class ClaimReport:
 
         # Determine claim for each (result, quality) pair
         # Group by claim → list of (result, quality)
-        claim_data: dict[str, list[tuple[RunResult, QualityRecord | None]]] = defaultdict(list)
+        claim_data: dict[str, list[tuple[RunResult, QualityRecord | None]]] = (
+            defaultdict(list)
+        )
 
         for result, quality in zip(results, qualities):
             prompt = prompt_by_id.get(result.prompt_id)
@@ -110,7 +112,9 @@ class ClaimReport:
         for result, quality in entries:
             if result.mode == "mcp":
                 if quality is not None:
-                    mcp_quality_by_prompt[result.prompt_id].append(quality.quality_score)
+                    mcp_quality_by_prompt[result.prompt_id].append(
+                        quality.quality_score
+                    )
                 mcp_bytes[result.prompt_id].append(result.total_context_bytes)
                 mcp_latency[result.prompt_id].append(result.wall_clock_seconds)
             elif result.mode == "baseline":
@@ -136,9 +140,7 @@ class ClaimReport:
             if avg_mcp > 0:
                 ratios.append(avg_base / avg_mcp)
 
-        avg_efficiency: float | None = (
-            sum(ratios) / len(ratios) if ratios else None
-        )
+        avg_efficiency: float | None = sum(ratios) / len(ratios) if ratios else None
 
         deltas: list[float] = []
         for pid in set(mcp_latency) & set(baseline_latency):
@@ -146,9 +148,7 @@ class ClaimReport:
             avg_base_lat = sum(baseline_latency[pid]) / len(baseline_latency[pid])
             deltas.append(avg_base_lat - avg_mcp_lat)
 
-        avg_latency_delta: float | None = (
-            sum(deltas) / len(deltas) if deltas else None
-        )
+        avg_latency_delta: float | None = sum(deltas) / len(deltas) if deltas else None
 
         # Verdict
         verdict = self._compute_verdict(prompts_tested, avg_quality)
@@ -203,9 +203,7 @@ class ClaimReport:
             "| claim | prompts_tested | avg_efficiency | avg_quality"
             " | avg_latency_delta | verdict |"
         )
-        lines.append(
-            "|---|---|---|---|---|---|"
-        )
+        lines.append("|---|---|---|---|---|---|")
         for s in summaries:
             lines.append(
                 f"| {s.claim}"

@@ -4,9 +4,12 @@ This opt-in experiment measures whether an indexed-tool MCP server, and a naviga
 skill on top of it, help an agent answer repository questions compared with plain
 file tools. It reuses `AgenticLoop`, `BaselineExecutor`, the MCP stdio transport, the
 existing ripgrep prompts and `QualityScorer`. Existing `bench.harness.run` commands
-keep their options, but two shared changes reach every benchmark mode: the native
-`grep_search` returns an error for a missing path or one outside the repository
-instead of reporting no matches or searching the root, and `QualityScorer` reports
+keep their options. Across all benchmark modes, including the legacy native baseline,
+`read_file`, `grep_search` and `list_directory` return an error for an explicit path
+that is missing or resolves outside the repository. This changes earlier baseline
+behavior where `read_file` could read external files and `list_directory` could
+return an empty listing or list the repository root. An omitted or empty path still
+selects the root for search and listing. The shared `QualityScorer` reports
 `grounding-v3` (see Artifacts and interpretation).
 
 ## Treatments and isolation

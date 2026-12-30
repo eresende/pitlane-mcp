@@ -28,7 +28,11 @@ from bench.harness.framework.models import (
 from bench.harness.framework.output_writer import OutputWriter
 from bench.harness.framework.prompt_loader import load_prompts
 from bench.harness.manifest import build_run_manifest
-from bench.harness.resume import instance_is_complete, load_all_instance_artifacts, load_instance_artifacts
+from bench.harness.resume import (
+    instance_is_complete,
+    load_all_instance_artifacts,
+    load_instance_artifacts,
+)
 
 if TYPE_CHECKING:
     from bench.harness.framework.backends import ModelBackend
@@ -38,6 +42,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # Hardware / version detection helpers
 # ---------------------------------------------------------------------------
+
 
 def _run_cmd(*args: str) -> str | None:
     """Run a subprocess command and return stripped stdout, or None on failure."""
@@ -90,7 +95,7 @@ def _detect_gpu() -> tuple[str | None, float | None]:
                         parts = [p.strip() for p in vline.split(",")]
                         if parts[0].startswith("card0") and len(parts) >= 2:
                             try:
-                                vram_gb = round(float(parts[1]) / (1024 ** 3), 1)
+                                vram_gb = round(float(parts[1]) / (1024**3), 1)
                             except ValueError:
                                 pass
                             break
@@ -186,6 +191,7 @@ def _uses_semantic_mode(result: RunResult) -> bool:
 # BenchmarkRunner
 # ---------------------------------------------------------------------------
 
+
 class BenchmarkRunner:
     """Orchestrates a full benchmark run across prompts, modes, and run indices."""
 
@@ -252,8 +258,13 @@ class BenchmarkRunner:
         log.info("prompts: %s", self.prompt_set_path)
         log.info("model:   %s", self.model_name)
         log.info("out:     %s", self.output_dir)
-        log.info("mode:    %s  runs/prompt: %d  max_iter: %d  timeout: %.0fs",
-                 self.mode, self.runs_per_prompt, self.max_iterations, self.timeout_seconds)
+        log.info(
+            "mode:    %s  runs/prompt: %d  max_iter: %d  timeout: %.0fs",
+            self.mode,
+            self.runs_per_prompt,
+            self.max_iterations,
+            self.timeout_seconds,
+        )
 
         # Detect hardware / version info
         gpu_name, gpu_vram_gb = _detect_gpu()
@@ -282,12 +293,16 @@ class BenchmarkRunner:
             prompts = [prompt for prompt in prompts if prompt.id in selected]
         log.info("Loaded %d prompts from %s", len(prompts), self.prompt_set_path)
         if self.prompt_ids:
-            log.info("Prompt filter active: %d selected prompt ids", len(self.prompt_ids))
+            log.info(
+                "Prompt filter active: %d selected prompt ids", len(self.prompt_ids)
+            )
 
         config = BenchmarkConfig(
             model_name=self.model_name,
             model_provider=model_provider,
-            backend_type=getattr(backend, "_base_url", None) and "ollama" or "openrouter",
+            backend_type=getattr(backend, "_base_url", None)
+            and "ollama"
+            or "openrouter",
             repo_path=self.repo_path,
             repo_commit=repo_commit,
             repo_clean=repo_clean,
@@ -307,7 +322,9 @@ class BenchmarkRunner:
             gpu_vram_gb=gpu_vram_gb,
             cpu_model=cpu_model,
             ram_gb=ram_gb,
-            timestamp=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            timestamp=datetime.datetime.now(datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
         )
         writer.write_config(config)
         writer.write_run_manifest(
@@ -357,24 +374,35 @@ class BenchmarkRunner:
                 log.info("Baseline executor ready.")
             except Exception as exc:  # noqa: BLE001
                 log.warning("Baseline executor startup failed: %s", exc)
-                print(f"[WARN] Baseline executor startup failed: {exc}", file=sys.stderr)
+                print(
+                    f"[WARN] Baseline executor startup failed: {exc}", file=sys.stderr
+                )
 
         loop = AgenticLoop()
 
         total_prompts = len(prompts)
         for prompt_idx, prompt_row in enumerate(prompts, start=1):
-            log.info("[%d/%d] prompt: %s  (category: %s)",
-                     prompt_idx, total_prompts, prompt_row.id, prompt_row.category)
+            log.info(
+                "[%d/%d] prompt: %s  (category: %s)",
+                prompt_idx,
+                total_prompts,
+                prompt_row.id,
+                prompt_row.category,
+            )
 
             for run_mode in modes:
                 executor = mcp_executor if run_mode == "mcp" else baseline_executor
 
                 for run_idx in range(self.runs_per_prompt):
-                    if self.resume and not self.force and instance_is_complete(
-                        self.output_dir,
-                        prompt_row.id,
-                        run_mode,
-                        run_idx,
+                    if (
+                        self.resume
+                        and not self.force
+                        and instance_is_complete(
+                            self.output_dir,
+                            prompt_row.id,
+                            run_mode,
+                            run_idx,
+                        )
                     ):
                         result, quality = load_instance_artifacts(
                             self.output_dir,
@@ -390,7 +418,12 @@ class BenchmarkRunner:
                         )
                         continue
 
-                    log.info("  → %s run %d/%d ...", run_mode, run_idx + 1, self.runs_per_prompt)
+                    log.info(
+                        "  → %s run %d/%d ...",
+                        run_mode,
+                        run_idx + 1,
+                        self.runs_per_prompt,
+                    )
                     t0 = time.perf_counter()
                     result: RunResult
 
@@ -407,17 +440,29 @@ class BenchmarkRunner:
                             repo_path=self.repo_path,
                         )
                         elapsed = time.perf_counter() - t0
-                        log.info("  ✓ %s run %d done  status=%s  tool_calls=%d  ctx_bytes=%d  %.1fs",
-                                 run_mode, run_idx + 1, result.status,
-                                 len(result.tool_calls), result.total_context_bytes, elapsed)
+                        log.info(
+                            "  ✓ %s run %d done  status=%s  tool_calls=%d  ctx_bytes=%d  %.1fs",
+                            run_mode,
+                            run_idx + 1,
+                            result.status,
+                            len(result.tool_calls),
+                            result.total_context_bytes,
+                            elapsed,
+                        )
                     except Exception as exc:  # noqa: BLE001
                         elapsed = time.perf_counter() - t0
-                        log.error("  ✗ %s run %d FAILED after %.1fs: %s",
-                                  run_mode, run_idx + 1, elapsed, exc)
+                        log.error(
+                            "  ✗ %s run %d FAILED after %.1fs: %s",
+                            run_mode,
+                            run_idx + 1,
+                            elapsed,
+                            exc,
+                        )
                         # Record failure but continue
                         from bench.harness.framework.models import (
                             TokenUsage,
                         )
+
                         result = RunResult(
                             prompt_id=prompt_row.id,
                             mode=run_mode,
