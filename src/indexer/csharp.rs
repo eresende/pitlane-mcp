@@ -38,18 +38,22 @@ fn get_signature(source: &[u8], node: Node) -> Option<String> {
 /// Walk backwards through preceding siblings collecting XML doc comments (`/// ...`)
 /// or consecutive line/block comments.
 ///
-/// tree-sitter-c-sharp uses a single `comment` kind for all comments;
-/// `///` and `//` are both `comment` nodes.
+/// Since tree-sitter-c-sharp 0.25, XML documentation uses `documentation_comment`
+/// nodes alongside ordinary `comment` nodes.
 fn get_doc_comment(source: &[u8], node: Node) -> Option<String> {
-    let mut comments: Vec<String> = Vec::new();
+    let mut comments = Vec::new();
     let mut prev = node.prev_sibling();
     while let Some(p) = prev {
-        if p.kind() == "comment" {
-            comments.push(node_text(source, p).to_string());
-            prev = p.prev_sibling();
-        } else {
-            break;
+        match p.kind() {
+            "comment" => comments.push(node_text(source, p)),
+            // The grammar groups consecutive XML lines, including indentation
+            // and the final newline. Preserve the previous per-line format.
+            "documentation_comment" => {
+                comments.extend(node_text(source, p).lines().rev().map(str::trim_start));
+            }
+            _ => break,
         }
+        prev = p.prev_sibling();
     }
     if comments.is_empty() {
         return None;
@@ -394,6 +398,24 @@ mod tests {
         assert_eq!(symbols.len(), 1);
         let doc = symbols[0].doc.as_deref().unwrap_or("");
         assert!(doc.contains("greeting"), "doc={doc}");
+    }
+
+    #[test]
+    fn test_mixed_comments_preserve_source_order() {
+        let source = b"class Service {
+    // Note
+    /* Details */
+    /// <summary>
+    /// Runs the service.
+    /// </summary>
+    public void Run() {}
+}";
+        let symbols = parse_and_extract(source);
+        let method = symbols.iter().find(|s| s.name == "Run").unwrap();
+        assert_eq!(
+            method.doc.as_deref(),
+            Some("// Note\n/* Details */\n/// <summary>\n/// Runs the service.\n/// </summary>")
+        );
     }
 
     #[test]
