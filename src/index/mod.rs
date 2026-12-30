@@ -5,7 +5,7 @@ pub mod repo_profile;
 
 use crate::graph::NavigationGraph;
 use crate::indexer::language::{Language, Symbol, SymbolId, SymbolKind};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,6 +16,10 @@ pub struct SymbolIndex {
     pub by_kind: HashMap<SymbolKind, Vec<SymbolId>>,
     pub by_language: HashMap<Language, Vec<SymbolId>>,
     pub graph: NavigationGraph,
+    /// Build input used for this snapshot, persisted separately in IndexMeta.
+    pub(crate) compilation_fingerprint: Option<String>,
+    pub(crate) compilation_diagnostics: Vec<String>,
+    pub(crate) compilation_languages: BTreeMap<PathBuf, bool>,
     /// Index revision loaded from `IndexMeta.revision` and bumped by the
     /// watcher on every flush. Not part of the on-disk index serialization.
     /// Not serialized; navigation responses surface this as `index_revision`.
@@ -28,6 +32,14 @@ pub struct SymbolIndex {
 impl SymbolIndex {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn effective_extension<'a>(&self, path: &std::path::Path, ext: &'a str) -> &'a str {
+        match self.compilation_languages.get(path) {
+            Some(true) => "cpp",
+            Some(false) => "c",
+            None => ext,
+        }
     }
 
     pub fn insert(&mut self, mut symbol: Symbol) {

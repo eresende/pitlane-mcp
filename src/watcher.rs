@@ -100,13 +100,14 @@ impl ProjectWatcher {
             done_tx,
         ));
 
+        let compilation_database = project_path.join("compile_commands.json");
         let handler = move |result: notify::Result<Event>| {
             if let Ok(event) = result {
                 match event.kind {
                     EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_) => {
                         for path in event.paths {
                             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                            if is_supported_extension(ext) {
+                            if is_supported_extension(ext) || path == compilation_database {
                                 // Non-blocking send; drop the event if the channel is full rather
                                 // than blocking the notify callback thread. If we do drop one,
                                 // mark the project dirty so the debounce loop does a safe full
@@ -340,6 +341,7 @@ async fn full_resync(
             .cloned()
             .collect();
         let mut meta = load_meta(meta_path).unwrap_or_else(|_| IndexMeta::new(root));
+        meta.record_compilation(&idx);
         meta.record_change(added, removed, modified);
         idx.revision = meta.revision;
         drop(idx);
@@ -367,8 +369,8 @@ async fn full_resync(
         .await;
     }
 
-    let mut meta = IndexMeta::new(root);
-    if let Ok(snapshot) = current_source_snapshot(root, &[]) {
+    let mut meta = load_meta(meta_path).unwrap_or_else(|_| IndexMeta::new(root));
+    if let Ok(snapshot) = current_source_snapshot(root, &meta.effective_excludes) {
         meta.file_mtimes = snapshot.file_mtimes;
         meta.dir_mtimes = snapshot.dir_mtimes;
     }
@@ -405,7 +407,7 @@ async fn reindex_batch(
             .iter()
             .cloned()
             .partition(|path| !path_is_excluded(path, root, &exclude_set, &extra_excluded_dirs));
-        let extensions =
+        let classification =
             Indexer::prepare_header_reclassification(&mut accepted, root, &exclude_set, &idx);
         affected = accepted.union(&excluded).cloned().collect();
         removed_ids = affected
@@ -415,7 +417,7 @@ async fn reindex_batch(
         for path in excluded {
             idx.remove_file(&path);
         }
-        indexer.reindex_files_with_extensions(&accepted, root, &mut idx, &extensions);
+        indexer.reindex_files_with_classification(&accepted, root, &mut idx, &classification);
 
         // Flush updated index to disk while holding the write lock for consistency.
         if let Err(e) = save_index(&idx, index_path) {
@@ -460,6 +462,7 @@ async fn reindex_batch(
             .collect();
 
         let mut meta = load_meta(meta_path).unwrap_or_else(|_| IndexMeta::new(root));
+        meta.record_compilation(&idx);
         meta.record_change(added, removed, modified);
         idx.revision = meta.revision;
         if let Err(e) = save_meta(&meta, meta_path) {
@@ -490,6 +493,9 @@ async fn reindex_batch(
     // returns true on the next server start without a forced re-index.
     let mut meta = load_meta(meta_path).unwrap_or_else(|_| IndexMeta::new(root));
     for path in paths {
+        if path == &root.join("compile_commands.json") {
+            continue;
+        }
         let key = path.display().to_string();
         match std::fs::metadata(path) {
             Ok(fs_meta) => {
@@ -593,6 +599,43 @@ mod tests {
         let names: Vec<_> = idx.symbols.values().map(|s| s.name.as_str()).collect();
         assert!(names.contains(&"updated"), "expected 'updated' in index");
         assert!(!names.contains(&"original"), "expected 'original' removed");
+    }
+
+    #[tokio::test]
+    async fn compilation_database_event_reclassifies_unchanged_headers() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let header = root.join("shared.h");
+        let database = root.join("compile_commands.json");
+        let meta_path = root.join("meta.json");
+        std::fs::write(&header, "struct Shared { int x; };").unwrap();
+        let (index, indexer) = setup(&dir);
+        let changed = HashSet::from([database.clone()]);
+        for (command, language) in [("cc -xc++", "cpp"), ("cc -xc", "c")] {
+            std::fs::write(
+                &database,
+                json!([
+                    {"directory": ".", "file": "shared.h", "command": command}
+                ])
+                .to_string(),
+            )
+            .unwrap();
+            reindex_batch(
+                &changed,
+                root,
+                &indexer,
+                &index,
+                &root.join("index.bin"),
+                &meta_path,
+                None,
+            )
+            .await;
+            let index = index.read().await;
+            assert_eq!(index.effective_extension(&header, "h"), language);
+            let meta = load_meta(&meta_path).unwrap();
+            assert_eq!(meta.compilation_fingerprint, index.compilation_fingerprint);
+            assert!(!meta.file_mtimes.contains_key(database.to_str().unwrap()));
+        }
     }
 
     #[tokio::test]

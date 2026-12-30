@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::Context;
@@ -51,6 +51,12 @@ pub struct IndexMeta {
     /// the index: `.h` can produce different symbols under different rules.
     #[serde(default)]
     pub header_classification: u32,
+    #[serde(default)]
+    pub compilation_fingerprint: Option<String>,
+    #[serde(default)]
+    pub compilation_diagnostics: Vec<String>,
+    #[serde(default)]
+    pub compilation_languages: BTreeMap<std::path::PathBuf, bool>,
     /// Bounded per-revision change log backing `get_index_changes` (issue #82).
     /// Oldest entries are dropped as new revisions are recorded.
     #[serde(default)]
@@ -122,6 +128,27 @@ impl IndexMeta {
         }
     }
 
+    pub(crate) fn record_compilation(&mut self, index: &SymbolIndex) {
+        self.compilation_fingerprint
+            .clone_from(&index.compilation_fingerprint);
+        self.compilation_diagnostics
+            .clone_from(&index.compilation_diagnostics);
+        self.compilation_languages
+            .clone_from(&index.compilation_languages);
+    }
+
+    pub(crate) fn restore_compilation(&self, index: &mut SymbolIndex) {
+        index
+            .compilation_fingerprint
+            .clone_from(&self.compilation_fingerprint);
+        index
+            .compilation_diagnostics
+            .clone_from(&self.compilation_diagnostics);
+        index
+            .compilation_languages
+            .clone_from(&self.compilation_languages);
+    }
+
     pub fn new(project_path: &Path) -> Self {
         Self {
             project_path: project_path.display().to_string(),
@@ -133,6 +160,9 @@ impl IndexMeta {
             effective_excludes: Vec::new(),
             revision: 0,
             header_classification: crate::indexer::HEADER_CLASSIFICATION_VERSION,
+            compilation_fingerprint: None,
+            compilation_diagnostics: Vec::new(),
+            compilation_languages: BTreeMap::new(),
             change_log: Vec::new(),
             repo_profile: RepoProfile::default(),
         }
@@ -142,6 +172,7 @@ impl IndexMeta {
 pub fn build_index_meta(project_path: &Path, index: &SymbolIndex) -> IndexMeta {
     let mut meta = IndexMeta::new(project_path);
     meta.repo_profile = build_repo_profile(project_path, index);
+    meta.record_compilation(index);
     meta
 }
 

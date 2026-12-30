@@ -427,3 +427,25 @@ fn untracked_cpp_in_checkout_does_not_reclassify_historical_headers() {
         assert_eq!(symbol.language, language);
     }
 }
+
+#[test]
+fn compilation_database_is_revision_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("compile_commands.json"), "[]").unwrap();
+    let mut snapshot = Snapshot::default();
+    snapshot
+        .insert("shared.h".into(), b"struct Shared { int x; };".to_vec())
+        .unwrap();
+    snapshot
+        .insert(
+            "compile_commands.json".into(),
+            br#"[{"directory": ".", "file": "shared.h", "command": "cc -xc++"}]"#.to_vec(),
+        )
+        .unwrap();
+    let index = snapshot_index(root, &mut snapshot, &globset::GlobSet::empty()).unwrap();
+    assert_eq!(
+        index.symbols.values().next().unwrap().language,
+        indexer::language::Language::Cpp
+    );
+}

@@ -41,7 +41,7 @@ pub async fn search_files(params: SearchFilesParams) -> anyhow::Result<Value> {
     }
 
     let canonical = resolve_project_path(&params.project)?;
-    let _index = load_project_index(&params.project)?;
+    let index = load_project_index(&params.project)?;
     let profile = load_project_meta(&canonical)
         .ok()
         .map(|meta| meta.repo_profile);
@@ -78,7 +78,9 @@ pub async fn search_files(params: SearchFilesParams) -> anyhow::Result<Value> {
         &canonical,
         &exclusions,
         scope_glob.as_ref(),
-        language_filter.as_deref(),
+        language_filter
+            .as_deref()
+            .map(|exts| (exts, index.as_ref())),
         &matcher,
         profile.as_ref(),
         &params.query,
@@ -274,7 +276,7 @@ fn collect_files(
     root: &Path,
     exclusions: &ExclusionContext,
     scope_glob: Option<&globset::GlobMatcher>,
-    language_filter: Option<&[&str]>,
+    language_filter: Option<(&[&str], &crate::index::SymbolIndex)>,
     matcher: &FileMatcher,
     profile: Option<&crate::index::repo_profile::RepoProfile>,
     query: &str,
@@ -316,8 +318,8 @@ fn collect_files(
             .and_then(|name| name.to_str())
             .with_context(|| format!("Failed to get file name for {}", path.display()))?;
         let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-        if let Some(exts) = language_filter {
-            if !exts.contains(&extension) {
+        if let Some((exts, index)) = language_filter {
+            if !exts.contains(&index.effective_extension(path, extension)) {
                 continue;
             }
         }

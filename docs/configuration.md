@@ -25,6 +25,27 @@ export PITLANE_EXCLUDE_DIRS="vendor,generated,tmp"
 Tool-level `exclude` arguments remain available for project-specific glob
 patterns. They are combined with the built-in and process-wide exclusions.
 
+## C and C++ compilation databases
+
+Pitlane reads an optional `compile_commands.json` in the project root during
+indexing. It accepts an `arguments` array or a POSIX-style `command` string
+and treats both as data. It never runs the compiler or a shell. Relative
+working directories start at the database directory. Source and include paths
+are relative to each entry's working directory.
+
+The first valid entry for each file wins. An explicit `-x` overrides a
+`-std=` language hint. Without a hint, Pitlane uses the file extension and
+the project's C++ extension evidence for ambiguous `.h` files. A missing
+database preserves this heuristic. Invalid entries are skipped and reported
+in `compilation_diagnostics` by `index_project`, including on cached responses.
+The watcher refreshes affected files when the database changes. Index reuse
+checks a content fingerprint even when source files are unchanged.
+`analyze_changes` uses each snapshot's own database.
+
+The parser records `-I`, `-iquote`, `-isystem`, `-idirafter`, `-D` and
+`-U` metadata. Flags and defines alone cannot implement preprocessing,
+template instantiation or compiler-grade semantic resolution.
+
 ## Embedding endpoint and transport
 
 Embeddings are enabled only when both `PITLANE_EMBED_URL` and

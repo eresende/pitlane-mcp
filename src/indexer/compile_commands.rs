@@ -36,7 +36,7 @@ pub struct Configuration {
     pub macros: Vec<Macro>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
     C,
     Cpp,
@@ -65,6 +65,27 @@ struct Entry {
 }
 
 impl Database {
+    /// Select the first valid configuration for each eligible source.
+    pub(crate) fn languages(&self, files: &[PathBuf]) -> BTreeMap<PathBuf, bool> {
+        if self.entries.is_empty() {
+            return BTreeMap::new();
+        }
+        files
+            .iter()
+            .filter_map(|path| {
+                let ext = path.extension()?.to_str()?;
+                super::c_family_is_cpp(ext, [] as [&str; 0])?;
+                let absolute = normalize_path(&std::path::absolute(path).ok()?);
+                let config = self.entries.get(&absolute)?.first()?;
+                Some((path.clone(), config.language? == Language::Cpp))
+            })
+            .collect()
+    }
+
+    pub(crate) fn fingerprint_hex(&self) -> Option<String> {
+        self.fingerprint.map(|hash| hash.to_hex().to_string())
+    }
+
     pub fn load(root: &Path) -> Self {
         let path = root.join("compile_commands.json");
         let mut database = Self::default();
@@ -81,13 +102,31 @@ impl Database {
                 }
             }
         }
+        for diagnostic in &database.diagnostics {
+            tracing::warn!("{diagnostic}");
+        }
         database
     }
 
     fn read(&mut self, path: &Path) -> Result<()> {
         let bytes = read_regular_file(path)?;
         self.fingerprint = Some(blake3::hash(&bytes));
-        let entries: Vec<serde_json::Value> = serde_json::from_slice(&bytes)
+        self.parse(path, &bytes)
+    }
+
+    pub(crate) fn from_snapshot(root: &Path, bytes: &[u8]) -> Self {
+        let path = root.join("compile_commands.json");
+        let mut database = Self::default();
+        if let Err(error) = database.parse(&path, bytes) {
+            database
+                .diagnostics
+                .push(format!("{}: {error:#}", path.display()));
+        }
+        database
+    }
+
+    fn parse(&mut self, path: &Path, bytes: &[u8]) -> Result<()> {
+        let entries: Vec<serde_json::Value> = serde_json::from_slice(bytes)
             .context("expected a JSON array of compilation entries")?;
         let root = std::path::absolute(path.parent().context("missing database directory")?)?;
         for (index, value) in entries.into_iter().enumerate() {
