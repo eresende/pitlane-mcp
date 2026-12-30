@@ -38,18 +38,22 @@ fn get_signature(source: &[u8], node: Node) -> Option<String> {
 /// Walk backwards through preceding siblings collecting XML doc comments (`/// ...`)
 /// or consecutive line/block comments.
 ///
-/// tree-sitter-c-sharp uses a single `comment` kind for all comments;
-/// `///` and `//` are both `comment` nodes.
+/// Since tree-sitter-c-sharp 0.25, XML documentation uses `documentation_comment`
+/// nodes alongside ordinary `comment` nodes.
 fn get_doc_comment(source: &[u8], node: Node) -> Option<String> {
-    let mut comments: Vec<String> = Vec::new();
+    let mut comments = Vec::new();
     let mut prev = node.prev_sibling();
     while let Some(p) = prev {
-        if p.kind() == "comment" {
-            comments.push(node_text(source, p).to_string());
-            prev = p.prev_sibling();
-        } else {
-            break;
+        match p.kind() {
+            "comment" => comments.push(node_text(source, p)),
+            // The grammar groups consecutive XML lines, including indentation
+            // and the final newline. Preserve the previous per-line format.
+            "documentation_comment" => {
+                comments.extend(node_text(source, p).lines().rev().map(str::trim_start));
+            }
+            _ => break,
         }
+        prev = p.prev_sibling();
     }
     if comments.is_empty() {
         return None;
@@ -397,6 +401,24 @@ mod tests {
     }
 
     #[test]
+    fn test_mixed_comments_preserve_source_order() {
+        let source = b"class Service {
+    // Note
+    /* Details */
+    /// <summary>
+    /// Runs the service.
+    /// </summary>
+    public void Run() {}
+}";
+        let symbols = parse_and_extract(source);
+        let method = symbols.iter().find(|s| s.name == "Run").unwrap();
+        assert_eq!(
+            method.doc.as_deref(),
+            Some("// Note\n/* Details */\n/// <summary>\n/// Runs the service.\n/// </summary>")
+        );
+    }
+
+    #[test]
     fn test_class_body_trimmed_when_has_methods() {
         let source =
             b"public class Service {\n    public void Run() {\n        DoWork();\n    }\n}";
@@ -436,6 +458,39 @@ mod tests {
         let names: Vec<_> = symbols.iter().map(|s| s.name.as_str()).collect();
         assert!(names.contains(&"Foo"));
         assert!(names.contains(&"Bar"));
+    }
+
+    #[test]
+    fn test_newtonsoft_preprocessor_recovery_preserves_symbols() {
+        // tree-sitter-c-sharp#501: 0.24.0 lost both classes in this file.
+        // Newtonsoft.Json commit 21053ff71bd8c18a684d07c9f7e5a2a1784ec104,
+        // Src/Newtonsoft.Json/Serialization/JsonSerializerInternalReader.cs.
+        // The fixture retains its upstream MIT license and copyright notice.
+        let source = include_bytes!("../../tests/fixtures/csharp/JsonSerializerInternalReader.cs");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        assert_eq!(tree.root_node().kind(), "compilation_unit");
+        assert!(!tree.root_node().has_error());
+
+        let symbols = CSharpParser.extract_symbols(source, &tree, Path::new("regression.cs"));
+        for name in ["JsonSerializerInternalReader", "CreatorPropertyContext"] {
+            assert!(symbols
+                .iter()
+                .any(|s| s.name == name && s.kind == SymbolKind::Class));
+        }
+        for name in [
+            "CreateDynamic",
+            "CreateISerializable",
+            "CreateISerializableItem",
+        ] {
+            let qualified = format!("JsonSerializerInternalReader::{name}");
+            assert!(symbols
+                .iter()
+                .any(|s| s.qualified == qualified && s.kind == SymbolKind::Method));
+        }
     }
 
     #[test]
