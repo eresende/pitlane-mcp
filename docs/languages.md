@@ -40,3 +40,29 @@ This page describes the language coverage exposed by `pitlane-mcp`.
 The graph parses each source file once, including inline definitions in headers. It uses call expressions, explicit qualification and simple by-value receiver declarations to identify candidate targets. Type mentions and identifier uses produce reference edges. Comments, strings and declaration names do not produce calls. When parsing fails, the graph omits those sites.
 
 Multiple matching targets produce ambiguous references. Unknown receivers, indirect calls and recognized virtual methods remain unresolved. The graph does not expand macros, instantiate templates, infer arbitrary receiver types or determine dynamic dispatch. It recognizes explicit qualified operator calls and selected constructor forms. Infix operators alone cannot establish an overload. The resolver uses indexed scope and file-local linkage, without checking include visibility.
+## C++ scope and symbol IDs
+
+C++ qualified names include enclosing namespaces and nested types, such as
+`net::http::Client::send`. Relative out-of-class names inherit the enclosing
+namespace. Anonymous namespace blocks in the same file and parent scope share
+the component `(anonymous namespace)`. Anonymous classes and structs use
+one-based source order per parent and kind, such as `(anonymous struct 1)`.
+Macros retain their preprocessing names.
+
+The index assigns each C++ occurrence an ID of the form
+`path::qualified#kind@digest:ordinal`. The digest is the first 128 bits of
+BLAKE3 over the trimmed source header. Function headers include template
+prefixes, parameters and qualifiers through the start of the body or constructor
+initializer list. The one-based ordinal counts identical headers with the same
+path, qualified name and kind in source order. This keeps overloads and repeated
+definitions separately discoverable.
+
+Unrelated line insertions and body edits preserve IDs. Header spelling changes
+can change the digest. Inserting an identical occurrence or an earlier anonymous
+type of the same kind can shift subsequent ordinals. Identity is syntactic, so
+different spellings of equivalent C++ types may produce different IDs.
+
+After upgrading, run `ensure_project_ready` or `index_project` before using
+saved C++ IDs. The freshness check rebuilds older indexes containing C++ or CUDA
+sources, including projects with headers classified as C++. Refresh saved IDs
+from the new index. The binary schema and IDs for other languages stay compatible.
