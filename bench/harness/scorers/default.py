@@ -13,8 +13,9 @@ class DefaultAnswerScorer(AnswerScorer):
     def __init__(self) -> None:
         self._scorer = QualityScorer()
 
-    def score(self, result: RunResult, repo_path: str, category: str) -> QualityRecord | None:
+    def score(
+        self, result: RunResult, repo_path: str, category: str
+    ) -> QualityRecord | None:
         if result.status == "error" or not result.final_answer:
             return None
         return self._scorer.score(result.final_answer, repo_path, category)
-

@@ -66,18 +66,26 @@ _benchmark_config_strategy = st.builds(
     prompt_count=st.integers(min_value=0, max_value=1000),
     runs_per_prompt=st.integers(min_value=1, max_value=100),
     max_iterations=st.integers(min_value=1, max_value=200),
-    timeout_seconds=st.floats(min_value=1.0, max_value=3600.0, allow_nan=False, allow_infinity=False),
-    temperature=st.floats(min_value=0.0, max_value=2.0, allow_nan=False, allow_infinity=False),
+    timeout_seconds=st.floats(
+        min_value=1.0, max_value=3600.0, allow_nan=False, allow_infinity=False
+    ),
+    temperature=st.floats(
+        min_value=0.0, max_value=2.0, allow_nan=False, allow_infinity=False
+    ),
     context_window=st.integers(min_value=512, max_value=131072),
     gpu_name=st.one_of(st.none(), _safe_text),
     gpu_vram_gb=st.one_of(
         st.none(),
-        st.floats(min_value=0.0, max_value=128.0, allow_nan=False, allow_infinity=False),
+        st.floats(
+            min_value=0.0, max_value=128.0, allow_nan=False, allow_infinity=False
+        ),
     ),
     cpu_model=st.one_of(st.none(), _safe_text),
     ram_gb=st.one_of(
         st.none(),
-        st.floats(min_value=0.0, max_value=2048.0, allow_nan=False, allow_infinity=False),
+        st.floats(
+            min_value=0.0, max_value=2048.0, allow_nan=False, allow_infinity=False
+        ),
     ),
     timestamp=_timestamp_strategy,
 )
@@ -232,7 +240,9 @@ from bench.harness.framework.backends import OllamaBackend
 # Strategy for tool-call argument dicts (simple JSON-safe values)
 _tool_arg_strategy = st.dictionaries(
     keys=st.text(
-        alphabet=st.characters(whitelist_categories=("L", "N"), blacklist_characters="\x00"),
+        alphabet=st.characters(
+            whitelist_categories=("L", "N"), blacklist_characters="\x00"
+        ),
         min_size=1,
         max_size=20,
     ),
@@ -247,28 +257,41 @@ _tool_arg_strategy = st.dictionaries(
 )
 
 # Strategy for a single Ollama-style tool call
-_ollama_tool_call_strategy = st.fixed_dictionaries({
-    "function": st.fixed_dictionaries({
-        "name": st.text(
-            alphabet=st.characters(whitelist_categories=("L", "N", "P"), blacklist_characters="\x00\n"),
-            min_size=1,
-            max_size=30,
+_ollama_tool_call_strategy = st.fixed_dictionaries(
+    {
+        "function": st.fixed_dictionaries(
+            {
+                "name": st.text(
+                    alphabet=st.characters(
+                        whitelist_categories=("L", "N", "P"),
+                        blacklist_characters="\x00\n",
+                    ),
+                    min_size=1,
+                    max_size=30,
+                ),
+                "arguments": _tool_arg_strategy,
+            }
         ),
-        "arguments": _tool_arg_strategy,
-    }),
-})
+    }
+)
 
 # Strategy for a complete valid Ollama /api/chat response
-_ollama_response_strategy = st.fixed_dictionaries({
-    "model": st.text(min_size=1, max_size=30),
-    "message": st.fixed_dictionaries({
-        "role": st.just("assistant"),
-        "content": st.text(min_size=0, max_size=200),
-        "tool_calls": st.lists(_ollama_tool_call_strategy, min_size=0, max_size=5),
-    }),
-    "prompt_eval_count": st.integers(min_value=0, max_value=100000),
-    "eval_count": st.integers(min_value=0, max_value=100000),
-})
+_ollama_response_strategy = st.fixed_dictionaries(
+    {
+        "model": st.text(min_size=1, max_size=30),
+        "message": st.fixed_dictionaries(
+            {
+                "role": st.just("assistant"),
+                "content": st.text(min_size=0, max_size=200),
+                "tool_calls": st.lists(
+                    _ollama_tool_call_strategy, min_size=0, max_size=5
+                ),
+            }
+        ),
+        "prompt_eval_count": st.integers(min_value=0, max_value=100000),
+        "eval_count": st.integers(min_value=0, max_value=100000),
+    }
+)
 
 
 @given(response_data=_ollama_response_strategy)
@@ -359,9 +382,7 @@ def test_baseline_read_file_correctness(
 
         for fname, expected_content in pairs:
             result = executor.execute("read_file", {"path": fname})
-            assert result.content == expected_content, (
-                f"Content mismatch for {fname}"
-            )
+            assert result.content == expected_content, f"Content mismatch for {fname}"
             assert result.byte_size == len(expected_content.encode("utf-8")), (
                 f"byte_size mismatch for {fname}"
             )
@@ -455,7 +476,9 @@ def test_baseline_grep_search_correctness(
 @given(
     filenames=st.lists(_safe_filename, min_size=1, max_size=5, unique=True),
     contents=st.lists(_file_content_strategy, min_size=1, max_size=5),
-    call_indices=st.lists(st.integers(min_value=0, max_value=4), min_size=1, max_size=10),
+    call_indices=st.lists(
+        st.integers(min_value=0, max_value=4), min_size=1, max_size=10
+    ),
 )
 @settings(max_examples=100)
 def test_byte_tracking_accuracy(
@@ -529,7 +552,9 @@ class _MockBackend:
         )
 
     def metadata(self) -> ModelMetadata:
-        return ModelMetadata(name="mock", provider="mock", parameter_count=None, context_window=4096)
+        return ModelMetadata(
+            name="mock", provider="mock", parameter_count=None, context_window=4096
+        )
 
 
 class _MockExecutor:
@@ -636,7 +661,9 @@ def test_agentic_loop_termination(max_iterations: int, final_at: int) -> None:
 
 # Strategy for tool names (simple identifiers)
 _tool_name_strategy = st.text(
-    alphabet=st.characters(whitelist_categories=("L", "N"), blacklist_characters="\x00"),
+    alphabet=st.characters(
+        whitelist_categories=("L", "N"), blacklist_characters="\x00"
+    ),
     min_size=1,
     max_size=20,
 )
@@ -851,9 +878,9 @@ def test_grounding_check_accuracy(
     symbol names mentioned that appear in repository source files."""
     # Split into existing and missing (no overlap by construction)
     existing_paths = all_paths[: min(existing_count, len(all_paths))]
-    missing_paths = all_paths[len(existing_paths):]
+    missing_paths = all_paths[len(existing_paths) :]
     existing_symbols = all_symbols[: min(existing_sym_count, len(all_symbols))]
-    missing_symbols = all_symbols[len(existing_symbols):]
+    missing_symbols = all_symbols[len(existing_symbols) :]
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         repo = Path(tmp_dir)
@@ -1084,7 +1111,9 @@ _tool_call_record_strategy = st.builds(
         max_size=3,
     ),
     result_bytes=st.integers(min_value=0, max_value=100000),
-    latency_ms=st.floats(min_value=0.0, max_value=60000.0, allow_nan=False, allow_infinity=False),
+    latency_ms=st.floats(
+        min_value=0.0, max_value=60000.0, allow_nan=False, allow_infinity=False
+    ),
 )
 
 _message_strategy = st.builds(
@@ -1113,7 +1142,9 @@ _run_result_strategy = st.builds(
     tool_calls=st.lists(_tool_call_record_strategy, min_size=0, max_size=3),
     token_usage=_token_usage_strategy,
     total_context_bytes=st.integers(min_value=0, max_value=10_000_000),
-    wall_clock_seconds=st.floats(min_value=0.0, max_value=3600.0, allow_nan=False, allow_infinity=False),
+    wall_clock_seconds=st.floats(
+        min_value=0.0, max_value=3600.0, allow_nan=False, allow_infinity=False
+    ),
     error=st.one_of(st.none(), _safe_text),
 )
 
@@ -1169,6 +1200,7 @@ def test_output_format_correctness(results: list[RunResult]) -> None:
         csv_path = out / "results.csv"
         assert csv_path.exists(), "results.csv should exist"
         import csv as _csv
+
         with csv_path.open(encoding="utf-8") as f:
             reader = _csv.DictReader(f)
             assert reader.fieldnames is not None
@@ -1193,7 +1225,9 @@ def test_output_format_correctness(results: list[RunResult]) -> None:
                 f"tool_calls.json missing in {raw_dir}"
             )
             # Validate conversation.json is valid JSON list
-            conv = json.loads((raw_dir / "conversation.json").read_text(encoding="utf-8"))
+            conv = json.loads(
+                (raw_dir / "conversation.json").read_text(encoding="utf-8")
+            )
             assert isinstance(conv, list)
             assert len(conv) == len(result.conversation)
             # Validate tool_calls.json is valid JSON list
@@ -1288,8 +1322,11 @@ _quality_record_strategy = st.builds(
     grounded_symbols_count=st.integers(min_value=0, max_value=20),
     ungrounded_references_count=st.integers(min_value=0, max_value=20),
     is_negative_correct=st.none(),
-    quality_score=st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False),
+    quality_score=st.floats(
+        min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False
+    ),
 )
+
 
 @given(
     claim=_claim_name_strategy,
@@ -1323,9 +1360,7 @@ def test_claim_summary_aggregation(
 
     # avg_quality_score == mean of per-prompt MCP quality (or 0.0 if none)
     per_prompt_scores = [
-        sum(scores) / len(scores)
-        for scores in scored_mcp.values()
-        if scores
+        sum(scores) / len(scores) for scores in scored_mcp.values() if scores
     ]
     if per_prompt_scores:
         expected_avg_quality = sum(per_prompt_scores) / len(per_prompt_scores)
@@ -1401,7 +1436,9 @@ class _FailableBackend:
         )
 
     def metadata(self) -> _ModelMetadata:
-        return _ModelMetadata(name="mock", provider="mock", parameter_count=None, context_window=4096)
+        return _ModelMetadata(
+            name="mock", provider="mock", parameter_count=None, context_window=4096
+        )
 
 
 class _NullExecutor:
@@ -1461,10 +1498,14 @@ def test_failure_resilience(
     with tempfile.TemporaryDirectory() as tmp_dir:
         # Write a minimal JSONL prompt file
         import json as _json
+
         prompts_path = str(Path(tmp_dir) / "prompts.jsonl")
         with open(prompts_path, "w", encoding="utf-8") as f:
             for pid in prompt_ids:
-                f.write(_json.dumps({"id": pid, "category": "general", "prompt": "test"}) + "\n")
+                f.write(
+                    _json.dumps({"id": pid, "category": "general", "prompt": "test"})
+                    + "\n"
+                )
 
         out_dir = str(Path(tmp_dir) / "out")
 
@@ -1496,7 +1537,12 @@ def test_failure_resilience(
                 )
 
             def metadata(self) -> _ModelMetadata:
-                return _ModelMetadata(name="mock", provider="mock", parameter_count=None, context_window=4096)
+                return _ModelMetadata(
+                    name="mock",
+                    provider="mock",
+                    parameter_count=None,
+                    context_window=4096,
+                )
 
         backend = _SequencedBackend()
         mcp_exec = _NullExecutor()
@@ -1507,9 +1553,14 @@ def test_failure_resilience(
 
         # Verify results.jsonl has exactly total_expected records
         import json as _json2
+
         results_path = Path(out_dir) / "results.jsonl"
         assert results_path.exists(), "results.jsonl must be created"
-        lines = [l for l in results_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+        lines = [
+            l
+            for l in results_path.read_text(encoding="utf-8").splitlines()
+            if l.strip()
+        ]
         assert len(lines) == total_expected, (
             f"Expected {total_expected} result records, got {len(lines)} "
             f"(prompts={len(prompt_ids)}, modes={modes}, runs={runs_per_prompt})"
