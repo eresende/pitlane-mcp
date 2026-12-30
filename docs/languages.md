@@ -35,7 +35,21 @@ This page describes the language coverage exposed by `pitlane-mcp`.
 - Svelte indexing covers embedded `<script>` and `<script lang="ts">` blocks only. Template and style sections are not indexed.
 - Coverage is intentionally symbol-oriented rather than full semantic compilation. The goal is practical navigation for agents, not a full compiler front-end.
 
-## C++ scope and symbol IDs
+## C and C++ declarations
+
+C prototypes, C++ free functions and methods, and standalone named type forward
+declarations are indexed alongside definitions. C++ methods include constructors,
+destructors, operators and pure virtual methods. Function-pointer variables are
+excluded. The parser visits available preprocessor branches without evaluating
+conditions, so mutually exclusive declarations can appear together.
+
+Symbol search, file outlines and symbol reads report `role` as `declaration`
+or `definition` for C and C++. Other languages report `unknown`. Function
+signatures retain multiline parameters, C++ template prefixes, qualifiers and
+pure virtual specifiers. The trailing semicolon and implementation body are
+omitted. Matching across files requires separate resolution.
+
+## C and C++ scope and symbol IDs
 
 C++ qualified names include enclosing namespaces and nested types, such as
 `net::http::Client::send`. Relative out-of-class names inherit the enclosing
@@ -50,14 +64,15 @@ BLAKE3 over the trimmed source header. Function headers include template
 prefixes, parameters and qualifiers through the start of the body or constructor
 initializer list. The one-based ordinal counts identical headers with the same
 path, qualified name and kind in source order. This keeps overloads and repeated
-definitions separately discoverable.
+definitions separately discoverable. Declarations add `:decl` before the
+ordinal so adding a prototype does not renumber the corresponding definition.
+C functions and forward declarations use the same occurrence format.
 
 Unrelated line insertions and body edits preserve IDs. Header spelling changes
 can change the digest. Inserting an identical occurrence or an earlier anonymous
 type of the same kind can shift subsequent ordinals. Identity is syntactic, so
 different spellings of equivalent C++ types may produce different IDs.
 
-After upgrading, run `ensure_project_ready` or `index_project` before using
-saved C++ IDs. The freshness check rebuilds older indexes containing C++ or CUDA
-sources, including projects with headers classified as C++. Refresh saved IDs
-from the new index. The binary schema and IDs for other languages stay compatible.
+After upgrading, run `ensure_project_ready` or `index_project` to rebuild
+older caches. Schema 7 stores symbol roles and requires a fresh index.
+Refresh saved C function IDs and C++ IDs from the new index.

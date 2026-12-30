@@ -93,6 +93,7 @@ fn extract_top_level(source: &[u8], node: Node, path: &std::path::Path, symbols:
             let start_pos = node.start_position();
             let end_pos = node.end_position();
             symbols.push(Symbol {
+                role: crate::indexer::language::SymbolRole::Unknown,
                 id,
                 name: name.clone(),
                 qualified: name,
@@ -125,6 +126,7 @@ fn extract_top_level(source: &[u8], node: Node, path: &std::path::Path, symbols:
             let start_pos = node.start_position();
             let end_pos = node.end_position();
             symbols.push(Symbol {
+                role: crate::indexer::language::SymbolRole::Unknown,
                 id,
                 name,
                 qualified,
@@ -177,6 +179,7 @@ fn extract_type_spec(
     let start_pos = node.start_position();
     let end_pos = node.end_position();
     symbols.push(Symbol {
+        role: crate::indexer::language::SymbolRole::Unknown,
         id,
         name: name.clone(),
         qualified: name,

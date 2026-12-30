@@ -1451,6 +1451,7 @@ mod tests {
         byte_end: usize,
     ) -> Symbol {
         Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id: id.to_string(),
             name: name.to_string(),
             qualified: qualified.to_string(),

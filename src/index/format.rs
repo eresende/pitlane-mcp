@@ -10,18 +10,15 @@ use crate::index::SymbolIndex;
 use crate::indexer::language::{Symbol, SymbolId};
 
 /// Current persisted index metadata schema version.
-pub const INDEX_SCHEMA_VERSION: u32 = 6;
+pub const INDEX_SCHEMA_VERSION: u32 = 7;
+// Older indexes begin with the symbol count, which can equal the schema version.
+const INDEX_MAGIC: [u8; 4] = *b"PLIX";
 
 /// Serializable form of index.
 #[derive(Serialize, Deserialize)]
 struct IndexOnDisk {
     symbols: HashMap<SymbolId, Symbol>,
     graph: NavigationGraph,
-}
-
-#[derive(Serialize, Deserialize)]
-struct LegacyIndexOnDisk {
-    symbols: HashMap<SymbolId, Symbol>,
 }
 
 /// Metadata stored alongside the index
@@ -171,8 +168,11 @@ pub fn save_index(index: &SymbolIndex, index_path: &Path) -> anyhow::Result<()> 
         graph: index.graph.clone(),
     };
 
-    let encoded = bincode::serde::encode_to_vec(&on_disk, bincode::config::standard())
-        .context("Failed to encode index")?;
+    let encoded = bincode::serde::encode_to_vec(
+        (INDEX_MAGIC, INDEX_SCHEMA_VERSION, &on_disk),
+        bincode::config::standard(),
+    )
+    .context("Failed to encode index")?;
 
     // Atomic write: write to temp file then rename
     let tmp_path = index_path.with_extension("bin.tmp");
@@ -185,17 +185,15 @@ pub fn save_index(index: &SymbolIndex, index_path: &Path) -> anyhow::Result<()> 
 pub fn load_index(index_path: &Path) -> anyhow::Result<SymbolIndex> {
     let bytes = std::fs::read(index_path).context("Failed to read index file")?;
 
-    let on_disk = bincode::serde::decode_from_slice(&bytes, bincode::config::standard())
-        .map(|(on_disk, _): (IndexOnDisk, _)| on_disk)
-        .or_else(|_| {
-            bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).map(
-                |(legacy, _): (LegacyIndexOnDisk, _)| IndexOnDisk {
-                    symbols: legacy.symbols,
-                    graph: NavigationGraph::default(),
-                },
-            )
-        })
-        .context("Failed to decode index")?;
+    let ((magic, version), offset): (([u8; 4], u32), _) =
+        bincode::serde::decode_from_slice(&bytes, bincode::config::standard())?;
+    anyhow::ensure!(
+        magic == INDEX_MAGIC && version == INDEX_SCHEMA_VERSION,
+        "Incompatible index schema. Reindex the project."
+    );
+    let (on_disk, _): (IndexOnDisk, _) =
+        bincode::serde::decode_from_slice(&bytes[offset..], bincode::config::standard())
+            .context("Failed to decode index")?;
 
     let mut index = SymbolIndex {
         symbols: on_disk.symbols,
@@ -268,6 +266,7 @@ mod tests {
         let path = std::path::PathBuf::from("src/foo.rs");
         let id = make_symbol_id(&path, name, &SymbolKind::Function);
         Symbol {
+            role: crate::indexer::language::SymbolRole::Unknown,
             id,
             name: name.to_string(),
             qualified: name.to_string(),
@@ -289,7 +288,9 @@ mod tests {
         let index_path = dir.path().join("index.bin");
 
         let mut index = SymbolIndex::new();
-        let sym1 = make_test_symbol("hello");
+        let mut sym1 = make_test_symbol("hello");
+        sym1.language = Language::Cpp;
+        sym1.role = crate::indexer::language::SymbolRole::Declaration;
         let sym2 = make_test_symbol("world");
         let id1 = sym1.id.clone();
         let id2 = sym2.id.clone();
@@ -300,8 +301,25 @@ mod tests {
         let loaded = load_index(&index_path).unwrap();
 
         assert_eq!(loaded.symbol_count(), 2);
-        assert!(loaded.symbols.contains_key(&id1));
+        assert_eq!(
+            loaded.symbols[&id1].role,
+            crate::indexer::language::SymbolRole::Declaration
+        );
         assert!(loaded.symbols.contains_key(&id2));
+    }
+
+    #[test]
+    fn rejects_previous_schema_before_decoding_symbols() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("index.bin");
+        let bytes = bincode::serde::encode_to_vec(
+            (INDEX_MAGIC, INDEX_SCHEMA_VERSION - 1),
+            bincode::config::standard(),
+        )
+        .unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let error = load_index(&path).unwrap_err();
+        assert!(error.to_string().contains("Reindex"));
     }
 
     #[test]
@@ -387,7 +405,7 @@ mod tests {
         save_meta(&meta, &meta_path).unwrap();
         let loaded = load_meta(&meta_path).unwrap();
 
-        assert_eq!(loaded.version, 6);
+        assert_eq!(loaded.version, INDEX_SCHEMA_VERSION);
         assert_eq!(loaded.file_mtimes["src/foo.rs"], 1_700_000_000);
         assert_eq!(loaded.dir_mtimes["src"], 1_700_000_100);
         assert_eq!(loaded.source_file_count, 7);

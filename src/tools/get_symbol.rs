@@ -68,6 +68,7 @@ pub async fn get_symbol(params: GetSymbolParams) -> anyhow::Result<Value> {
                         "id": s.id,
                         "name": s.name,
                         "kind": s.kind.to_string(),
+                        "role": s.role,
                         "signature": s.signature,
                     })
                 })
@@ -86,6 +87,7 @@ pub async fn get_symbol(params: GetSymbolParams) -> anyhow::Result<Value> {
             "name": sym.name,
             "qualified": sym.qualified,
             "kind": sym.kind.to_string(),
+            "role": sym.role,
             "file": sym.file.to_string_lossy().replace('\\', "/"),
             "line_start": sym.line_start,
             "line_end": sym.line_end,
@@ -183,6 +185,7 @@ pub async fn get_symbol(params: GetSymbolParams) -> anyhow::Result<Value> {
         "name": sym.name,
         "qualified": sym.qualified,
         "kind": sym.kind.to_string(),
+        "role": sym.role,
         "file": sym.file.to_string_lossy().replace('\\', "/"),
         "line_start": sym.line_start,
         "line_end": sym.line_end,
