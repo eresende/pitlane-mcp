@@ -10,7 +10,7 @@ use crate::index::SymbolIndex;
 use crate::indexer::language::{Symbol, SymbolId};
 
 /// Current persisted index metadata schema version.
-pub const INDEX_SCHEMA_VERSION: u32 = 7;
+pub const INDEX_SCHEMA_VERSION: u32 = 8;
 // Older indexes begin with the symbol count, which can equal the schema version.
 const INDEX_MAGIC: [u8; 4] = *b"PLIX";
 
