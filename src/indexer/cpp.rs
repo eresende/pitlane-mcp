@@ -1,8 +1,13 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tree_sitter::{Node, Tree};
 
 use crate::indexer::language::{make_symbol_id, Language, LanguageParser, Symbol, SymbolKind};
+
+/// Bump when C++ extraction changes which symbols or identities are persisted.
+pub const IDENTITY_VERSION: u32 = 1;
 
 pub struct CppParser;
 
@@ -19,10 +24,16 @@ impl LanguageParser for CppParser {
         ]
     }
 
-    fn extract_symbols(&self, source: &[u8], tree: &Tree, path: &std::path::Path) -> Vec<Symbol> {
-        let mut symbols = Vec::new();
-        extract_from_node(source, tree.root_node(), path, None, &mut symbols);
-        symbols
+    fn extract_symbols(&self, source: &[u8], tree: &Tree, path: &Path) -> Vec<Symbol> {
+        let mut extractor = Extractor {
+            source,
+            file: Arc::new(path.to_path_buf()),
+            symbols: Vec::new(),
+            occurrences: HashMap::new(),
+            anonymous_types: HashMap::new(),
+        };
+        extractor.visit(tree.root_node(), "", false);
+        extractor.symbols
     }
 }
 
@@ -30,9 +41,40 @@ fn node_text<'a>(source: &'a [u8], node: Node) -> &'a str {
     node.utf8_text(source).unwrap_or("")
 }
 
-fn get_signature(source: &[u8], node: Node) -> Option<String> {
-    let text = node_text(source, node);
-    Some(text.lines().next()?.trim_end().to_string())
+/// Keep the entire syntactic header, including template parameters and
+/// qualifiers. Constructor initializers and function bodies are implementation.
+fn signature(source: &[u8], node: Node) -> String {
+    let mut start = node;
+    while let Some(parent) = start
+        .parent()
+        .filter(|n| n.kind() == "template_declaration")
+    {
+        start = parent;
+    }
+    let mut cursor = node.walk();
+    let end = node
+        .children(&mut cursor)
+        .find(|child| {
+            matches!(
+                child.kind(),
+                "field_initializer_list" | "compound_statement" | "try_statement"
+            )
+        })
+        .or_else(|| node.child_by_field_name("body"))
+        .map_or(node.end_byte(), |child| child.start_byte());
+    String::from_utf8_lossy(&source[start.start_byte()..end])
+        .trim()
+        .to_owned()
+}
+
+fn qualify(scope: &str, name: &str) -> String {
+    if let Some(global) = name.strip_prefix("::") {
+        global.to_owned()
+    } else if scope.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{scope}::{name}")
+    }
 }
 
 /// Returns the immediately preceding doc comment (`/** ... */` or `///`), if any.
@@ -113,18 +155,27 @@ fn declarator_name(source: &[u8], node: Node) -> Option<(String, String)> {
             Some((name.clone(), name))
         }
         "qualified_identifier" => {
-            let full = node_text(source, node).to_string();
-            // Strip any trailing template arguments (e.g. "Foo<T>::bar" → "bar")
-            let simple = node
-                .child_by_field_name("name")
-                .map(|n| node_text(source, n).to_string())
-                .unwrap_or_else(|| full.split("::").last().unwrap_or(&full).to_string());
-            Some((simple, full))
+            let (simple, name) = declarator_name(source, node.child_by_field_name("name")?)?;
+            let scope = node
+                .child_by_field_name("scope")
+                .map_or("", |n| node_text(source, n));
+            Some((simple, format!("{scope}::{name}")))
         }
-        "destructor_name" => {
-            // ~ClassName — emit as-is
+        "template_function" | "template_method" | "template_type" => {
+            let name = node.child_by_field_name("name")?;
+            Some((
+                node_text(source, name).to_owned(),
+                node_text(source, node).to_owned(),
+            ))
+        }
+        "destructor_name" | "operator_name" => {
             let name = node_text(source, node).to_string();
             Some((name.clone(), name))
+        }
+        "reference_declarator" | "parenthesized_declarator" => {
+            let mut cursor = node.walk();
+            let inner = node.named_children(&mut cursor).find(|n| !n.is_extra())?;
+            declarator_name(source, inner)
         }
         _ => node
             .child_by_field_name("declarator")
@@ -132,169 +183,134 @@ fn declarator_name(source: &[u8], node: Node) -> Option<(String, String)> {
     }
 }
 
-fn push_symbol(
-    source: &[u8],
-    node: Node,
-    path: &std::path::Path,
-    name: String,
-    qualified: String,
-    kind: SymbolKind,
-    symbols: &mut Vec<Symbol>,
-) {
-    let id = make_symbol_id(path, &qualified, &kind);
-    let signature = get_signature(source, node);
-    let start_pos = node.start_position();
-    let end_pos = node.end_position();
-    symbols.push(Symbol {
-        id,
-        name,
-        qualified,
-        kind,
-        language: Language::Cpp,
-        file: Arc::new(path.to_path_buf()),
-        byte_start: node.start_byte(),
-        byte_end: node.end_byte(),
-        line_start: start_pos.row as u32 + 1,
-        line_end: end_pos.row as u32 + 1,
-        signature,
-        doc: None,
-    });
+struct Extractor<'a> {
+    source: &'a [u8],
+    file: Arc<PathBuf>,
+    symbols: Vec<Symbol>,
+    occurrences: HashMap<String, usize>,
+    anonymous_types: HashMap<String, usize>,
 }
 
-fn extract_from_node(
-    source: &[u8],
-    node: Node,
-    path: &std::path::Path,
-    class_name: Option<&str>,
-    symbols: &mut Vec<Symbol>,
-) {
-    match node.kind() {
-        "function_definition" => {
-            if let Some(decl) = node.child_by_field_name("declarator") {
-                if let Some((simple, qualified)) = declarator_name(source, decl) {
-                    let (kind, name, qualified) = if let Some(cls) = class_name {
-                        // Inside a class body — always a method
-                        let q = format!("{}::{}", cls, simple);
-                        (SymbolKind::Method, simple, q)
-                    } else if qualified.contains("::") {
-                        // Top-level out-of-class definition like `Foo::bar()`
-                        (SymbolKind::Method, simple, qualified)
-                    } else {
-                        (SymbolKind::Function, simple.clone(), simple)
+impl Extractor<'_> {
+    fn push(&mut self, node: Node, name: String, qualified: String, kind: SymbolKind) {
+        let header = signature(self.source, node);
+        let id = make_symbol_id(&self.file, &qualified, &kind);
+        let digest = blake3::hash(header.as_bytes()).to_hex();
+        let key = format!("{id}@{}", &digest[..32]);
+        let ordinal = self.occurrences.entry(key.clone()).or_default();
+        *ordinal += 1;
+        let id = format!("{key}:{ordinal}");
+
+        let is_type = matches!(kind, SymbolKind::Class | SymbolKind::Struct);
+        let (byte_end, line_end) = if is_type {
+            class_symbol_end(self.source, node)
+        } else {
+            (node.end_byte(), node.end_position().row as u32 + 1)
+        };
+        self.symbols.push(Symbol {
+            id,
+            name,
+            qualified,
+            kind,
+            language: Language::Cpp,
+            file: self.file.clone(),
+            byte_start: node.start_byte(),
+            byte_end,
+            line_start: node.start_position().row as u32 + 1,
+            line_end,
+            signature: Some(header),
+            doc: is_type
+                .then(|| get_doc_comment(self.source, node))
+                .flatten(),
+        });
+    }
+
+    fn visit(&mut self, node: Node, scope: &str, in_class: bool) {
+        match node.kind() {
+            "function_definition" | "type_definition" => {
+                let Some(decl) = node.child_by_field_name("declarator") else {
+                    return;
+                };
+                let Some((simple, name)) = declarator_name(self.source, decl) else {
+                    return;
+                };
+                let kind = if node.kind() == "type_definition" {
+                    SymbolKind::TypeAlias
+                } else if in_class || name.contains("::") {
+                    SymbolKind::Method
+                } else {
+                    SymbolKind::Function
+                };
+                self.push(node, simple, qualify(scope, &name), kind);
+            }
+            "namespace_definition" => {
+                let Some(body) = node.child_by_field_name("body") else {
+                    return;
+                };
+                let name = node
+                    .child_by_field_name("name")
+                    .map(|n| {
+                        node_text(self.source, n)
+                            .split("::")
+                            .map(str::trim)
+                            .collect::<Vec<_>>()
+                            .join("::")
+                    })
+                    .unwrap_or_else(|| "(anonymous namespace)".to_owned());
+                self.visit(body, &qualify(scope, &name), false);
+            }
+            "class_specifier" | "struct_specifier" => {
+                let kind = if node.kind() == "class_specifier" {
+                    SymbolKind::Class
+                } else {
+                    SymbolKind::Struct
+                };
+                let body = node.child_by_field_name("body");
+                let qualified = if let Some(name) = node.child_by_field_name("name") {
+                    let Some((simple, name)) = declarator_name(self.source, name) else {
+                        return;
                     };
-                    push_symbol(source, node, path, name, qualified, kind, symbols);
+                    let qualified = qualify(scope, &name);
+                    self.push(node, simple, qualified.clone(), kind);
+                    qualified
+                } else {
+                    let count = self
+                        .anonymous_types
+                        .entry(qualify(scope, &kind.to_string()))
+                        .or_default();
+                    *count += 1;
+                    qualify(scope, &format!("(anonymous {kind} {count})"))
+                };
+                if let Some(body) = body {
+                    self.visit(body, &qualified, true);
                 }
             }
-            // Don't recurse into function body
-        }
-        "class_specifier" | "struct_specifier" => {
-            // Extract the class/struct itself, then recurse into its body for methods
-            let kind = if node.kind() == "class_specifier" {
-                SymbolKind::Class
-            } else {
-                SymbolKind::Struct
-            };
-
-            if let Some(name_node) = node.child_by_field_name("name") {
-                let name = node_text(source, name_node).to_string();
-                let id = make_symbol_id(path, &name, &kind);
-                let doc = get_doc_comment(source, node);
-                let signature = get_signature(source, node);
-                let start_pos = node.start_position();
-                let (byte_end, line_end) = class_symbol_end(source, node);
-                symbols.push(Symbol {
-                    id,
-                    name: name.clone(),
-                    qualified: name.clone(),
-                    kind,
-                    language: Language::Cpp,
-                    file: Arc::new(path.to_path_buf()),
-                    byte_start: node.start_byte(),
-                    byte_end,
-                    line_start: start_pos.row as u32 + 1,
-                    line_end,
-                    signature,
-                    doc,
-                });
-
-                // Recurse into the body to pick up methods
-                if let Some(body) = node.child_by_field_name("body") {
-                    let mut cursor = body.walk();
-                    for child in body.children(&mut cursor) {
-                        extract_from_node(source, child, path, Some(&name), symbols);
-                    }
-                }
-            } else if node.child_by_field_name("body").is_some() {
-                // Anonymous struct/class — recurse but don't emit a symbol
-                if let Some(body) = node.child_by_field_name("body") {
-                    let mut cursor = body.walk();
-                    for child in body.children(&mut cursor) {
-                        extract_from_node(source, child, path, class_name, symbols);
-                    }
-                }
-            }
-        }
-        "enum_specifier" => {
-            if let (Some(name_node), Some(_body)) = (
-                node.child_by_field_name("name"),
-                node.child_by_field_name("body"),
-            ) {
-                let name = node_text(source, name_node).to_string();
-                push_symbol(
-                    source,
-                    node,
-                    path,
-                    name.clone(),
-                    name,
-                    SymbolKind::Enum,
-                    symbols,
-                );
-            }
-        }
-        "type_definition" => {
-            if let Some(decl) = node.child_by_field_name("declarator") {
-                if let Some((name, _)) = declarator_name(source, decl) {
-                    push_symbol(
-                        source,
+            "enum_specifier" => {
+                if let (Some(name), Some(_)) = (
+                    node.child_by_field_name("name"),
+                    node.child_by_field_name("body"),
+                ) {
+                    let name = node_text(self.source, name);
+                    self.push(
                         node,
-                        path,
-                        name.clone(),
-                        name,
-                        SymbolKind::TypeAlias,
-                        symbols,
+                        name.to_owned(),
+                        qualify(scope, name),
+                        SymbolKind::Enum,
                     );
                 }
             }
-        }
-        "preproc_def" | "preproc_function_def" => {
-            if let Some(name_node) = node.child_by_field_name("name") {
-                let name = node_text(source, name_node).to_string();
-                push_symbol(
-                    source,
-                    node,
-                    path,
-                    name.clone(),
-                    name,
-                    SymbolKind::Macro,
-                    symbols,
-                );
-            }
-        }
-        "namespace_definition" => {
-            // Don't emit the namespace as a symbol — just recurse into its body
-            if let Some(body) = node.child_by_field_name("body") {
-                let mut cursor = body.walk();
-                for child in body.children(&mut cursor) {
-                    extract_from_node(source, child, path, class_name, symbols);
+            "preproc_def" | "preproc_function_def" => {
+                if let Some(name) = node.child_by_field_name("name") {
+                    let name = node_text(self.source, name);
+                    self.push(node, name.to_owned(), name.to_owned(), SymbolKind::Macro);
                 }
             }
-        }
-        // Don't descend into these
-        "compound_statement" | "field_declaration_list" | "enumerator_list" => {}
-        _ => {
-            let mut cursor = node.walk();
-            for child in node.children(&mut cursor) {
-                extract_from_node(source, child, path, class_name, symbols);
+            "compound_statement" | "enumerator_list" => {}
+            _ => {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    self.visit(child, scope, in_class);
+                }
             }
         }
     }
@@ -304,7 +320,6 @@ fn extract_from_node(
 mod tests {
     use super::*;
     use crate::indexer::language::SymbolKind;
-    use std::path::Path;
 
     fn parse_and_extract(source: &[u8]) -> Vec<Symbol> {
         let mut parser = tree_sitter::Parser::new();
@@ -424,6 +439,104 @@ namespace math {\n\
     }
 
     #[test]
+    fn scoped_names_include_nested_classes_and_out_of_class_methods() {
+        let symbols = parse_and_extract(
+            br#"
+            namespace a :: b {
+                struct Outer { class Inner { void run() {} }; };
+                void Outer::Inner::run(int x) {}
+                enum Color { Green };
+                typedef int Count;
+                void run() {}
+            }
+            namespace c { void run() {} }
+            void a::b::Outer::Inner::run(double x) {}
+        "#,
+        );
+        let names: Vec<_> = symbols.iter().map(|s| s.qualified.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "a::b::Outer",
+                "a::b::Outer::Inner",
+                "a::b::Outer::Inner::run",
+                "a::b::Outer::Inner::run",
+                "a::b::Color",
+                "a::b::Count",
+                "a::b::run",
+                "c::run",
+                "a::b::Outer::Inner::run",
+            ]
+        );
+        assert_eq!(symbols[6].kind, SymbolKind::Function);
+        assert_eq!(symbols[8].name, "run");
+        assert_eq!(symbols[8].kind, SymbolKind::Method);
+    }
+
+    #[test]
+    fn overloads_and_repeated_headers_survive_unrelated_insertions() {
+        let source = r#"
+            struct Box {
+                int read() & { return 1; }
+                int read() const & { return 2; }
+                int read() && { return 3; }
+            };
+            template<class T>
+            void run(T x) {}
+            template<class T, class U>
+            void run(T x) {}
+            void run(int x) {}
+            void run(float x) {}
+            void run(int x) {}
+        "#;
+        let symbols = parse_and_extract(source.as_bytes());
+        assert_eq!(symbols.len(), 9);
+        assert_eq!(
+            symbols[4].signature.as_deref(),
+            Some("template<class T>\n            void run(T x)")
+        );
+        let mut index = crate::index::SymbolIndex::new();
+        for symbol in &symbols {
+            index.insert(symbol.clone());
+        }
+        assert_eq!(index.symbol_count(), symbols.len());
+        assert_eq!(index.by_kind[&SymbolKind::Function].len(), 5);
+        let shifted = format!("// comment\nvoid other() {{}}\n{source}");
+        let after = parse_and_extract(shifted.as_bytes());
+        for (original, updated) in symbols.iter().zip(&after[1..]) {
+            assert_eq!(original.id, updated.id);
+            assert_eq!(original.line_start + 2, updated.line_start);
+        }
+    }
+
+    #[test]
+    fn anonymous_namespaces_reopen_and_anonymous_types_have_distinct_scopes() {
+        let symbols = parse_and_extract(
+            br#"
+            namespace a {
+                namespace { void run() {} }
+                namespace { void run() {} }
+                struct { void run() {} } first;
+                struct { void run() {} } second;
+            }
+            namespace { void run() {} }
+        "#,
+        );
+        let names: Vec<_> = symbols.iter().map(|s| s.qualified.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "a::(anonymous namespace)::run",
+                "a::(anonymous namespace)::run",
+                "a::(anonymous struct 1)::run",
+                "a::(anonymous struct 2)::run",
+                "(anonymous namespace)::run",
+            ]
+        );
+        assert_ne!(symbols[0].id, symbols[1].id);
+    }
+
+    #[test]
     fn test_no_nested_function_body_symbols() {
         let source = b"int outer() { int x = 0; return x; }";
         let symbols = parse_and_extract(source);
@@ -442,12 +555,12 @@ namespace math {\n\
     }
 
     #[test]
-    fn test_signature_is_first_line() {
+    fn test_signature_is_complete_header() {
         let source = b"int add(\n    int a,\n    int b\n) {\n    return a + b;\n}";
         let symbols = parse_and_extract(source);
         assert_eq!(symbols.len(), 1);
         let sig = symbols[0].signature.as_deref().unwrap_or("");
-        assert_eq!(sig, "int add(");
+        assert_eq!(sig, "int add(\n    int a,\n    int b\n)");
     }
 
     #[test]

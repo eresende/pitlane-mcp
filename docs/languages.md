@@ -34,3 +34,30 @@ This page describes the language coverage exposed by `pitlane-mcp`.
 - CUDA: `.cu`/`.cuh` are indexed syntactically as C++ only. This is not CUDA semantic support — no device/host distinction, kernel launch syntax or CUDA headers are understood.
 - Svelte indexing covers embedded `<script>` and `<script lang="ts">` blocks only. Template and style sections are not indexed.
 - Coverage is intentionally symbol-oriented rather than full semantic compilation. The goal is practical navigation for agents, not a full compiler front-end.
+
+## C++ scope and symbol IDs
+
+C++ qualified names include enclosing namespaces and nested types, such as
+`net::http::Client::send`. Relative out-of-class names inherit the enclosing
+namespace. Anonymous namespace blocks in the same file and parent scope share
+the component `(anonymous namespace)`. Anonymous classes and structs use
+one-based source order per parent and kind, such as `(anonymous struct 1)`.
+Macros retain their preprocessing names.
+
+The index assigns each C++ occurrence an ID of the form
+`path::qualified#kind@digest:ordinal`. The digest is the first 128 bits of
+BLAKE3 over the trimmed source header. Function headers include template
+prefixes, parameters and qualifiers through the start of the body or constructor
+initializer list. The one-based ordinal counts identical headers with the same
+path, qualified name and kind in source order. This keeps overloads and repeated
+definitions separately discoverable.
+
+Unrelated line insertions and body edits preserve IDs. Header spelling changes
+can change the digest. Inserting an identical occurrence or an earlier anonymous
+type of the same kind can shift subsequent ordinals. Identity is syntactic, so
+different spellings of equivalent C++ types may produce different IDs.
+
+After upgrading, run `ensure_project_ready` or `index_project` before using
+saved C++ IDs. The freshness check rebuilds older indexes containing C++ or CUDA
+sources, including projects with headers classified as C++. Refresh saved IDs
+from the new index. The binary schema and IDs for other languages stay compatible.
