@@ -433,21 +433,30 @@ fn compilation_database_is_revision_local() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("compile_commands.json"), "[]").unwrap();
+    std::fs::write(root.join("main.c"), "#include \"other.h\"").unwrap();
     let mut snapshot = Snapshot::default();
     snapshot
-        .insert("shared.h".into(), b"struct Shared { int x; };".to_vec())
+        .insert(
+            "main.c".into(),
+            b"#include <shared.h>\nvoid caller() { work(); }".to_vec(),
+        )
+        .unwrap();
+    snapshot
+        .insert("inc/shared.h".into(), b"inline void work() {}".to_vec())
         .unwrap();
     snapshot
         .insert(
             "compile_commands.json".into(),
-            br#"[{"directory": ".", "file": "shared.h", "command": "cc -xc++"}]"#.to_vec(),
+            br#"[{"directory": ".", "file": "main.c", "command": "cc -xc++ -Iinc"}]"#.to_vec(),
         )
         .unwrap();
     let index = snapshot_index(root, &mut snapshot, &globset::GlobSet::empty()).unwrap();
-    assert_eq!(
-        index.symbols.values().next().unwrap().language,
-        indexer::language::Language::Cpp
-    );
+    let caller = index.symbols.values().find(|s| s.name == "caller").unwrap();
+    let edge = &index.graph.outgoing[&caller.id][0];
+    assert_eq!(edge.relation, crate::graph::EdgeRelation::Calls);
+    let work = &index.symbols[&edge.symbol_id];
+    assert_eq!(work.language, indexer::language::Language::Cpp);
+    assert!(work.file.ends_with("inc/shared.h"));
 }
 
 #[test]

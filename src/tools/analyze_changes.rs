@@ -209,7 +209,10 @@ fn snapshot_index(
         .get(Path::new("compile_commands.json"))
         .map(|bytes| indexer::compile_commands::Database::from_snapshot(root, bytes))
         .unwrap_or_default();
-    let classification = indexer::Classification::new(database, &files);
+    let classification = indexer::Classification::with_source(database, &files, |path| {
+        let bytes = snapshot.files.get(path.strip_prefix(root).ok()?)?;
+        Some(String::from_utf8_lossy(bytes).into_owned())
+    });
     let mut index = SymbolIndex::new();
     index.project_root = root.to_path_buf();
     classification.record(&mut index);
@@ -237,7 +240,7 @@ fn snapshot_index(
         };
         let Some(parser) = registry
             .iter()
-            .find(|p| p.extensions().contains(&lookup_ext) || p.extensions().contains(&ext))
+            .find(|p| p.extensions().contains(&lookup_ext))
         else {
             continue;
         };

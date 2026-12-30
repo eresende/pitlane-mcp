@@ -1,5 +1,5 @@
 mod cpp;
-mod includes;
+pub(crate) mod includes;
 
 pub use includes::{Include, IncludeKind};
 
@@ -155,7 +155,7 @@ pub fn read_symbol_source(sym: &Symbol, include_context: bool) -> anyhow::Result
     }
 }
 
-fn read_file_source(path: &Path) -> anyhow::Result<String> {
+pub(crate) fn read_file_source(path: &Path) -> anyhow::Result<String> {
     let mut file = open_regular_file(path)
         .map_err(|e| anyhow::anyhow!("Cannot open file {:?}: {}", path, e))?;
     let mut content = String::new();
@@ -2003,6 +2003,117 @@ mod tests {
             .into_iter()
             .flatten()
             .find(|edge| edge.symbol_id == to.id)
+    }
+
+    #[test]
+    fn configured_units_resolve_shared_header_includes_independently() {
+        let project = TempDir::new().unwrap();
+        let root = project.path();
+        for (file, source) in [
+            ("first.c", "#include \"shared.h\"\nvoid first() { work(); }"),
+            (
+                "second.c",
+                "#include \"shared.h\"\nvoid second() { work(); }",
+            ),
+            (
+                "shared.h",
+                "#include <work.h>\ninline void shared() { work(); }",
+            ),
+            ("one/work.h", "inline void work() {}"),
+            ("two/work.h", "inline void work() {}"),
+            ("work.h", "inline void work() {}"),
+            ("untouched.h", "struct Untouched { int n; };"),
+        ] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, source).unwrap();
+        }
+        let database = root.join("compile_commands.json");
+        std::fs::write(
+            &database,
+            serde_json::json!([
+                {"directory": ".", "file": "first.c", "arguments": ["cc", "-xc++", "-Ione"]},
+                {"directory": "two", "file": "../second.c", "command": "cc -x c++ -I."}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let indexer = Indexer::new(registry::build_default_registry());
+        let (index, _) = indexer.index_project(root, &[]).unwrap();
+        for (name, header) in [("first", "one/work.h"), ("second", "two/work.h")] {
+            let caller = index.symbols.values().find(|s| s.name == name).unwrap();
+            let edges = &index.graph.outgoing[&caller.id];
+            assert_eq!(edges.len(), 1);
+            assert_eq!(edges[0].relation, EdgeRelation::Calls);
+            let work = &index.symbols[&edges[0].symbol_id];
+            assert_eq!(work.language, Language::Cpp);
+            assert!(work.file.ends_with(header));
+        }
+        let shared = index.symbols.values().find(|s| s.name == "shared").unwrap();
+        assert_eq!(shared.language, Language::Cpp);
+        let edges = &index.graph.outgoing[&shared.id];
+        assert_eq!(edges.len(), 2);
+        assert!(edges
+            .iter()
+            .all(|edge| edge.resolution == EdgeResolution::Ambiguous));
+        assert!(index.graph.includes[shared.file.as_ref()][0]
+            .target
+            .is_none());
+        let untouched = index
+            .symbols
+            .values()
+            .find(|s| s.name == "Untouched")
+            .unwrap();
+        assert_eq!(untouched.language, Language::C);
+        let cache = root.join("index.bin");
+        crate::index::format::save_index(&index, &cache).unwrap();
+        let mut loaded = crate::index::format::load_index(&cache).unwrap();
+        loaded.rebuild_navigation_graph();
+        assert_eq!(loaded.graph, index.graph);
+
+        std::fs::write(
+            &database,
+            r#"[{"directory": ".", "file": "first.c", "command": "cc -xc++ -Itwo"}]"#,
+        )
+        .unwrap();
+        indexer.reindex_files(&HashSet::from([database]), root, &mut loaded);
+        let first = loaded.symbols.values().find(|s| s.name == "first").unwrap();
+        let edge = &loaded.graph.outgoing[&first.id][0];
+        assert!(loaded.symbols[&edge.symbol_id].file.ends_with("two/work.h"));
+        assert_eq!(
+            loaded.graph.includes[shared.file.as_ref()][0]
+                .target
+                .as_deref(),
+            Some(root.join("two/work.h").as_path())
+        );
+    }
+
+    #[test]
+    fn mixed_units_keep_header_visibility_without_precise_cross_grammar_calls() {
+        let index = build_index_files(&[
+            (
+                "compile_commands.json",
+                r#"[
+                {"directory": ".", "file": "a.c", "command": "cc -xc"},
+                {"directory": ".", "file": "b.c", "command": "cc -xc++"}
+            ]"#,
+            ),
+            ("a.c", "#include \"shared.h\"\nvoid a(void) { helper(); }"),
+            ("b.c", "#include \"shared.h\"\nvoid b() { helper(); }"),
+            ("shared.h", "static void helper(void) {}"),
+        ]);
+        let helper = index
+            .symbols
+            .values()
+            .find(|symbol| symbol.name == "helper")
+            .unwrap();
+        assert_eq!(helper.language, Language::Cpp);
+        let c_edge = outgoing_edge(&index, "a", "helper").unwrap();
+        assert_eq!(c_edge.resolution, EdgeResolution::Ambiguous);
+        assert_eq!(
+            outgoing_edge(&index, "b", "helper").unwrap().relation,
+            EdgeRelation::Calls
+        );
     }
 
     #[test]

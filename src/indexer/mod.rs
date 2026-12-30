@@ -45,11 +45,22 @@ pub(crate) struct Classification {
 
 impl Classification {
     pub(crate) fn new(database: Database, files: &[PathBuf]) -> Self {
+        Self::with_source(database, files, |path| {
+            crate::graph::read_file_source(path).ok()
+        })
+    }
+
+    pub(crate) fn with_source(
+        database: Database,
+        files: &[PathBuf],
+        source: impl Fn(&Path) -> Option<String>,
+    ) -> Self {
         let configurations = database.select(files);
-        let languages = configurations
+        let mut languages = configurations
             .iter()
             .filter_map(|(path, config)| Some((path.clone(), config.is_cpp()?)))
             .collect();
+        crate::graph::includes::infer_headers(files, &configurations, &mut languages, source);
         Self {
             extensions: file_extensions(files),
             languages,
@@ -289,18 +300,31 @@ impl Indexer {
             root.join(file_path)
         };
         let database = Database::load(root);
-        let mut classification = Classification::new(database, std::slice::from_ref(&path));
-        if path.extension().is_some_and(|ext| ext == "h") {
+        let files = if database.entries.is_empty() || !is_c_family_file(&path) {
+            vec![path.clone()]
+        } else {
+            let excludes = Self::build_exclude_set(&default_index_exclude_patterns(root))?;
+            eligible_files(root, &excludes, |ext| {
+                c_family_is_cpp(ext, [] as [&str; 0]).is_some()
+            })
+            .collect()
+        };
+        let mut classification = Classification::new(database, &files);
+        if path.extension().is_some_and(|ext| ext == "h")
+            && classification.database.entries.is_empty()
+        {
             classification.extensions = project_extensions(root);
         }
         self.reindex_file_with_classification(&path, root, index, &classification)?;
         index.compilation_languages.remove(&path);
         index.compilation_configurations.remove(&path);
         if path.exists() {
-            index.compilation_languages.extend(classification.languages);
-            index
-                .compilation_configurations
-                .extend(classification.configurations);
+            if let Some(language) = classification.languages.get(&path) {
+                index.compilation_languages.insert(path.clone(), *language);
+            }
+            if let Some(config) = classification.configurations.remove(&path) {
+                index.compilation_configurations.insert(path, config);
+            }
         }
         Ok(())
     }
@@ -377,12 +401,8 @@ impl Indexer {
             evidence_touched |= CPP_EVIDENCE_EXTENSIONS.contains(&ext);
             header_touched |= C_FAMILY_HEADER_EXTENSIONS.contains(&ext);
         }
-        let build_context = !database.entries.is_empty()
-            && paths.iter().any(|path| {
-                path.extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| c_family_is_cpp(ext, [] as [&str; 0]).is_some())
-            });
+        let build_context =
+            !database.entries.is_empty() && paths.iter().any(|path| is_c_family_file(path));
         if !database_changed && !build_context && !evidence_touched && !header_touched {
             return Classification::new(database, &[]);
         }
@@ -584,7 +604,7 @@ pub const CPP_EVIDENCE_EXTENSIONS: &[&str] = &[
     "cpp", "cc", "cxx", "hpp", "hxx", "hh", "ipp", "tpp", "inl", "cu", "cuh",
 ];
 
-fn is_c_family_file(path: &Path) -> bool {
+pub(crate) fn is_c_family_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {

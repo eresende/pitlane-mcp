@@ -34,16 +34,27 @@ working directories start at the database directory. Source and include paths
 are relative to each entry's working directory.
 
 The first valid entry for each file wins. An explicit `-x` overrides a
-`-std=` language hint. Without a hint, Pitlane uses the file extension and
-the project's C++ extension evidence for ambiguous `.h` files. A missing
-database preserves this heuristic. Invalid entries are skipped and reported
+`-std=` language hint. An explicit header language takes priority over
+inference from the translation units that include it. A shared `.h` file
+used by both C and C++ units uses the C++ grammar for its single symbol
+inventory. Cross-grammar references remain uncertain. Headers outside
+configured inclusion chains use the project's C++ extension evidence.
+A missing database preserves this heuristic. Invalid entries are skipped and reported
 in `compilation_diagnostics` by `index_project`, including on cached responses.
 The watcher refreshes affected files when the database changes. Index reuse
 checks a content fingerprint even when source files are unchanged.
 `analyze_changes` uses each snapshot's own database.
 
-The parser records `-I`, `-iquote`, `-isystem`, `-idirafter`, `-D` and
-`-U` metadata. Flags and defines alone cannot implement preprocessing,
+Quoted includes search the including file's directory and then `-iquote`.
+Both quoted and angle-bracket includes search `-I`, `-isystem` and
+`-idirafter` in that order. Each group preserves its original order.
+Pitlane resolves only indexed project files and follows nested includes
+using the originating unit's paths. A shared directive may resolve to
+different headers in different units. Calls that depend on this distinction
+retain ambiguous candidates. Unconfigured units use the local and project
+root heuristic.
+
+The parser records `-D` and `-U` metadata. Flags and defines alone cannot implement preprocessing,
 template instantiation or compiler-grade semantic resolution.
 
 ## Embedding endpoint and transport
