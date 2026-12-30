@@ -34,7 +34,7 @@ pub(super) struct Site<'a> {
     arity: Option<usize>,
 }
 
-pub(super) fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Site<'a>>> {
+pub(super) fn parse(source: &str, language: &Language) -> Option<tree_sitter::Tree> {
     let grammar = match language {
         Language::C => tree_sitter_c::LANGUAGE.into(),
         Language::Cpp => tree_sitter_cpp::LANGUAGE.into(),
@@ -42,7 +42,19 @@ pub(super) fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Si
     };
     let mut parser = Parser::new();
     parser.set_language(&grammar).ok()?;
-    let tree = parser.parse(source, None)?;
+    parser.parse(source, None)
+}
+
+pub(super) fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Site<'a>>> {
+    let tree = parse(source, language)?;
+    Some(extract_sites(source, &tree, language))
+}
+
+pub(super) fn extract_sites<'a>(
+    source: &'a str,
+    tree: &tree_sitter::Tree,
+    language: &Language,
+) -> Vec<Site<'a>> {
     let mut sites = Vec::new();
     let mut consumed = HashSet::new();
     let mut macros = HashSet::new();
@@ -164,7 +176,7 @@ pub(super) fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Si
         }
     }
     sites.sort_by_key(|site| site.range.start);
-    Some(sites)
+    sites
 }
 
 fn enclosing_function(mut node: Node) -> Option<usize> {
@@ -353,9 +365,6 @@ pub(super) fn resolve(
         }
         let mut matches = candidates.lookup(index, caller.language.clone(), site.name, "");
         matches.retain(|target| {
-            if target.file != caller.file && file_local(target) {
-                return false;
-            }
             let target_scope = owner(target);
             let constructor = target.kind == SymbolKind::Method
                 && target_scope.rsplit("::").next() == Some(site.name);
@@ -390,9 +399,14 @@ pub(super) fn resolve(
         {
             matches.retain(|target| target.kind == SymbolKind::Method);
         }
+        let incomplete = candidates.visible_cpp(caller, site.range.start, &mut matches);
         if matches.is_empty() {
             if call {
-                unresolved.push(reason("no_visible_target"));
+                unresolved.push(reason(if incomplete {
+                    "incomplete_include_context"
+                } else {
+                    "no_visible_target"
+                }));
             }
             continue;
         }
@@ -409,9 +423,13 @@ pub(super) fn resolve(
             unresolved.push(reason("virtual_dispatch"));
             continue;
         }
-        let ambiguous = matches.len() > 1;
+        let ambiguous = matches.len() > 1 || incomplete;
         if call && ambiguous {
-            unresolved.push(reason("ambiguous_overload"));
+            unresolved.push(reason(if incomplete {
+                "incomplete_include_context"
+            } else {
+                "ambiguous_overload"
+            }));
         }
         for target in matches {
             let callable = call && matches!(target.kind, SymbolKind::Function | SymbolKind::Method);
@@ -443,15 +461,6 @@ fn owner(symbol: &Symbol) -> &str {
         .qualified
         .rsplit_once("::")
         .map_or("", |(scope, _)| scope)
-}
-
-fn file_local(symbol: &Symbol) -> bool {
-    symbol.qualified.contains("(anonymous namespace)")
-        || (symbol.kind == SymbolKind::Function
-            && symbol
-                .signature
-                .as_deref()
-                .is_some_and(|text| text.split_whitespace().next() == Some("static")))
 }
 
 fn evidence(site: &Site<'_>) -> String {

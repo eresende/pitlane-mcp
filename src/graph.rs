@@ -1,7 +1,11 @@
 mod cpp;
+mod includes;
+
+pub use includes::{Include, IncludeKind};
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use tree_sitter::{Node, Parser, Tree};
@@ -85,6 +89,7 @@ pub struct NavigationGraph {
     pub outgoing: HashMap<String, Vec<NavigationEdge>>,
     pub incoming: HashMap<String, Vec<NavigationEdge>>,
     pub unresolved_calls: HashMap<String, Vec<UnresolvedCall>>,
+    pub includes: HashMap<std::path::PathBuf, Vec<Include>>,
 }
 
 /// Extract unique identifier tokens from source text.
@@ -124,17 +129,24 @@ pub fn read_symbol_source(sym: &Symbol, include_context: bool) -> anyhow::Result
     }
 }
 
-fn read_file_source(sym: &Symbol) -> anyhow::Result<String> {
-    let mut file = open_regular_file(sym.file.as_ref())
-        .map_err(|e| anyhow::anyhow!("Cannot open file {:?}: {}", sym.file, e))?;
+fn read_file_source(path: &Path) -> anyhow::Result<String> {
+    let mut file = open_regular_file(path)
+        .map_err(|e| anyhow::anyhow!("Cannot open file {:?}: {}", path, e))?;
     let mut content = String::new();
-    file.read_to_string(&mut content)?;
+    file.by_ref()
+        .take(crate::indexer::MAX_FILE_BYTES + 1)
+        .read_to_string(&mut content)?;
+    anyhow::ensure!(
+        content.len() as u64 <= crate::indexer::MAX_FILE_BYTES,
+        "Source file exceeds size limit"
+    );
     Ok(content)
 }
 
 /// Name-to-candidate lookup built once per graph build. Replaces scanning
 /// every indexed symbol for each source symbol (O(N²)) with O(1) lookups.
 pub(crate) struct CandidateIndex {
+    includes: includes::Visibility,
     by_name: HashMap<(Language, String), Vec<SymbolId>>,
 }
 
@@ -147,7 +159,31 @@ impl CandidateIndex {
                 .or_default()
                 .push(sym.id.clone());
         }
-        Self { by_name }
+        Self {
+            by_name,
+            includes: includes::Visibility::default(),
+        }
+    }
+
+    fn for_scan(index: &SymbolIndex, caller: &Symbol, source: &str) -> Self {
+        let mut candidates = Self::build(index);
+        if matches!(caller.language, Language::C | Language::Cpp) {
+            let mut sources = HashMap::new();
+            for path in &index.c_family_files {
+                if path == caller.file.as_ref() {
+                    sources.insert(path.clone(), source.to_owned());
+                } else if let Ok(text) = read_file_source(path) {
+                    sources.insert(path.clone(), text);
+                }
+            }
+            let trees = includes::trees(index, &sources);
+            candidates.includes = includes::Visibility::build(index, &sources, &trees);
+        }
+        candidates
+    }
+
+    fn visible_cpp(&self, caller: &Symbol, offset: usize, matches: &mut Vec<&Symbol>) -> bool {
+        self.includes.filter(caller, offset, matches)
     }
 
     /// Same-language candidates for `name`, excluding `excluding_id`.
@@ -175,31 +211,28 @@ pub fn build_navigation_graph(index: &SymbolIndex) -> NavigationGraph {
 /// Build the same navigation graph from a revision snapshot without reading the worktree.
 pub(crate) fn build_navigation_graph_with_source(
     index: &SymbolIndex,
-    file_source: impl Fn(&Symbol) -> anyhow::Result<String>,
+    file_source: impl Fn(&Path) -> anyhow::Result<String>,
 ) -> NavigationGraph {
     let mut graph = NavigationGraph {
         built: true,
         ..Default::default()
     };
 
-    let candidates = CandidateIndex::build(index);
-    let mut sources = HashMap::new();
-    let mut failed_sources = HashSet::new();
+    let mut candidates = CandidateIndex::build(index);
     let mut imports_by_file = HashMap::new();
-    for sym in index.symbols.values() {
-        if failed_sources.contains(sym.file.as_ref()) {
-            continue;
-        }
-        if !sources.contains_key(sym.file.as_ref()) {
-            let Ok(source) = file_source(sym) else {
-                failed_sources.insert(sym.file.as_ref().clone());
-                continue;
-            };
-            sources.insert(sym.file.as_ref().clone(), source);
+    let mut sources = HashMap::new();
+    for path in index.by_file.keys().chain(
+        index
+            .c_family_files
+            .iter()
+            .filter(|path| !index.by_file.contains_key(*path)),
+    ) {
+        if let Ok(source) = file_source(path) {
+            sources.insert(path.clone(), source);
         }
     }
-
-    // Parse each C-family file once, including header-only and historical sources.
+    let trees = includes::trees(index, &sources);
+    candidates.includes = includes::Visibility::build(index, &sources, &trees);
     let mut cpp_sites = HashMap::new();
     for sym in index.symbols.values() {
         let Some(source_text) = sources.get(sym.file.as_ref()) else {
@@ -209,9 +242,12 @@ pub(crate) fn build_navigation_graph_with_source(
             continue;
         };
         let scanned = if matches!(sym.language, Language::C | Language::Cpp) {
-            let sites = cpp_sites
-                .entry(sym.file.as_ref())
-                .or_insert_with(|| cpp::extract(source_text, &sym.language).unwrap_or_default());
+            let sites = cpp_sites.entry(sym.file.as_ref()).or_insert_with(|| {
+                trees
+                    .get(sym.file.as_ref())
+                    .map(|tree| cpp::extract_sites(source_text, tree, &sym.language))
+                    .unwrap_or_default()
+            });
             cpp::resolve(index, sym, sites, sym.byte_start..sym.byte_end, &candidates)
         } else {
             let imports = imports_by_file
@@ -262,6 +298,7 @@ pub(crate) fn build_navigation_graph_with_source(
         }
     }
 
+    graph.includes = candidates.includes.into_evidence();
     for bucket in graph.outgoing.values_mut() {
         normalise_edge_bucket(bucket);
     }
@@ -292,7 +329,7 @@ pub fn collect_direct_references(
             &owned_source
         }
     };
-    let owned_file_source = read_file_source(sym).ok();
+    let owned_file_source = read_file_source(&sym.file).ok();
     let file_source = owned_file_source.as_deref().unwrap_or(source_text);
     scan_direct_references(
         index,
@@ -300,7 +337,7 @@ pub fn collect_direct_references(
         source_text,
         file_source,
         None,
-        &CandidateIndex::build(index),
+        &CandidateIndex::for_scan(index, sym, file_source),
     )
     .references
 }
@@ -314,7 +351,7 @@ pub fn collect_unresolved_calls(index: &SymbolIndex, sym: &Symbol) -> Vec<Unreso
             .cloned()
             .unwrap_or_default();
     }
-    let Ok(file_source) = read_file_source(sym) else {
+    let Ok(file_source) = read_file_source(&sym.file) else {
         return Vec::new();
     };
     let Some(symbol_source) = file_source.get(sym.byte_start..sym.byte_end) else {
@@ -326,7 +363,7 @@ pub fn collect_unresolved_calls(index: &SymbolIndex, sym: &Symbol) -> Vec<Unreso
         symbol_source,
         &file_source,
         None,
-        &CandidateIndex::build(index),
+        &CandidateIndex::for_scan(index, sym, &file_source),
     )
     .unresolved
 }
@@ -1912,6 +1949,153 @@ mod tests {
     }
 
     #[test]
+    fn includes_follow_local_paths_and_cycles_through_symbol_free_headers() {
+        let index = build_index_files(&[
+            (
+                "src/main.cpp",
+                "#include \"../api/forward.hpp\"\nvoid caller() { work(); }",
+            ),
+            ("api/forward.hpp", "#include \"./work.hpp\""),
+            (
+                "api/work.hpp",
+                "#include \"forward.hpp\"\nstatic void work() {}",
+            ),
+            ("work.hpp", "void work() {}"),
+            ("other.cpp", "static void work() {}"),
+        ]);
+        let caller = index.symbols.values().find(|s| s.name == "caller").unwrap();
+        let edges = &index.graph.outgoing[&caller.id];
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].relation, EdgeRelation::Calls);
+        assert!(index.symbols[&edges[0].symbol_id]
+            .file
+            .ends_with("api/work.hpp"));
+        let include = &index.graph.includes[caller.file.as_ref()][0];
+        assert_eq!(include.line, 1);
+        assert_eq!(include.evidence, "#include \"../api/forward.hpp\"");
+        assert_eq!(include.kind, IncludeKind::Quoted);
+    }
+
+    #[test]
+    fn shared_headers_keep_distinct_translation_units() {
+        let index = build_index_files(&[
+            (
+                "a.cpp",
+                "#include \"a.hpp\"\n#include \"shared.hpp\"\nvoid one() { work(); }",
+            ),
+            (
+                "b.cpp",
+                "#include \"b.hpp\"\n#include \"shared.hpp\"\nvoid two() { work(); }",
+            ),
+            ("a.hpp", "inline void work() {}"),
+            ("b.hpp", "inline void work() {}"),
+            ("shared.hpp", "inline void shared() { work(); }"),
+        ]);
+        for (name, header) in [("one", "a.hpp"), ("two", "b.hpp")] {
+            let caller = index.symbols.values().find(|s| s.name == name).unwrap();
+            let edges = &index.graph.outgoing[&caller.id];
+            assert_eq!(edges.len(), 1);
+            assert_eq!(edges[0].relation, EdgeRelation::Calls);
+            assert!(index.symbols[&edges[0].symbol_id].file.ends_with(header));
+        }
+        let shared = index.symbols.values().find(|s| s.name == "shared").unwrap();
+        let edges = &index.graph.outgoing[&shared.id];
+        assert_eq!(edges.len(), 2);
+        assert!(edges
+            .iter()
+            .all(|edge| edge.resolution == EdgeResolution::Ambiguous));
+        assert_eq!(
+            index.graph.unresolved_calls[&shared.id][0].reason,
+            "incomplete_include_context"
+        );
+    }
+
+    #[test]
+    fn uncertain_includes_retain_evidence_without_precise_calls() {
+        for (directive, kind) in [
+            ("#include \"missing.hpp\"", IncludeKind::Quoted),
+            ("#include <external>", IncludeKind::System),
+            ("#include HEADER", IncludeKind::Macro),
+            (
+                "#ifdef TEST\n#include \"work.hpp\"\n#endif",
+                IncludeKind::Quoted,
+            ),
+        ] {
+            let source =
+                format!("// #include \"ignored.hpp\"\n{directive}\nvoid caller() {{ work(); }}");
+            let index =
+                build_index_files(&[("main.cpp", &source), ("work.hpp", "inline void work() {}")]);
+            let caller = index.symbols.values().find(|s| s.name == "caller").unwrap();
+            let includes = &index.graph.includes[caller.file.as_ref()];
+            assert_eq!(includes.len(), 1);
+            assert_eq!(includes[0].kind, kind);
+            assert_eq!(includes[0].conditional, directive.starts_with("#ifdef"));
+            assert_eq!(
+                index.graph.unresolved_calls[&caller.id][0].reason,
+                "incomplete_include_context"
+            );
+            assert!(index
+                .graph
+                .outgoing
+                .get(&caller.id)
+                .into_iter()
+                .flatten()
+                .all(|edge| edge.relation == EdgeRelation::References));
+        }
+    }
+
+    #[test]
+    fn conditional_calls_without_includes_remain_uncertain() {
+        let index = build_index_files(&[(
+            "main.cpp",
+            r#"
+            void work() {}
+            void caller() {
+            #if FEATURE
+                work();
+            #endif
+            }
+        "#,
+        )]);
+        let edge = outgoing_edge(&index, "caller", "work").unwrap();
+        assert_eq!(edge.resolution, EdgeResolution::Ambiguous);
+        assert_eq!(edge.relation, EdgeRelation::References);
+    }
+
+    #[test]
+    fn persisted_inventory_tracks_incremental_forwarding_header_changes() {
+        let project = TempDir::new().unwrap();
+        let root = project.path();
+        let forward = root.join("forward.h");
+        std::fs::write(
+            root.join("main.c"),
+            "#include \"forward.h\"\nvoid caller(void) { work(); }",
+        )
+        .unwrap();
+        std::fs::write(root.join("work.h"), "static void work(void) {}").unwrap();
+        std::fs::write(&forward, "#include \"work.h\"").unwrap();
+        let indexer = Indexer::new(registry::build_default_registry());
+        let (index, _) = indexer.index_project(root, &[]).unwrap();
+        let cache = root.join("index.bin");
+        crate::index::format::save_index(&index, &cache).unwrap();
+        let mut loaded = crate::index::format::load_index(&cache).unwrap();
+        assert_eq!(loaded.graph, index.graph);
+        assert_eq!(
+            outgoing_edge(&loaded, "caller", "work").unwrap().relation,
+            EdgeRelation::Calls
+        );
+        std::fs::write(&forward, "").unwrap();
+        indexer.reindex_files(&HashSet::from([forward.clone()]), root, &mut loaded);
+        assert!(outgoing_edge(&loaded, "caller", "work").is_none());
+        std::fs::write(&forward, "#include \"work.h\"").unwrap();
+        indexer.reindex_files(&HashSet::from([forward]), root, &mut loaded);
+        assert_eq!(
+            outgoing_edge(&loaded, "caller", "work").unwrap().relation,
+            EdgeRelation::Calls
+        );
+    }
+
+    #[test]
     fn cpp_header_calls_require_ast_and_scope_evidence() {
         let source = r#"
             inline void target() {}
@@ -1995,6 +2179,8 @@ mod tests {
             (
                 "main.cpp",
                 r#"
+                #include "one.hpp"
+                #include "two.hpp"
                 struct Widget { void run() {} };
                 void caller(Widget *p) {
                     work(1);
@@ -2063,10 +2249,11 @@ mod tests {
     #[test]
     fn c_static_functions_are_file_local_and_non_calls_stay_references() {
         let index = build_index_files(&[
-            ("one.c", "static void local(void) {} void helper(void) {}"),
+            ("one.c", "static void local(void) {}"),
+            ("helper.h", "void helper(void) {}"),
             (
                 "two.c",
-                "void caller(void) { local(); void (*ptr)(void) = helper; }",
+                "#include \"helper.h\"\nvoid caller(void) { local(); void (*ptr)(void) = helper; }",
             ),
         ]);
         assert!(outgoing_edge(&index, "caller", "local").is_none());
