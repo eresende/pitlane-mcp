@@ -1,11 +1,16 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use tree_sitter::{Node, Parser};
 
-use crate::indexer::language::Language;
+use super::{
+    finish_scan, CandidateIndex, DirectReference, EdgeResolution, ScanResult, UnresolvedCall,
+    AMBIGUOUS_CONFIDENCE_CAP,
+};
+use crate::index::SymbolIndex;
+use crate::indexer::language::{Language, Symbol, SymbolKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     Call,
     Constructor,
@@ -16,18 +21,20 @@ enum Kind {
 }
 
 #[derive(Debug)]
-struct Site<'a> {
+pub(super) struct Site<'a> {
     kind: Kind,
     name: &'a str,
     qualifier: Option<&'a str>,
     receiver: Option<&'a str>,
+    receiver_type: Option<&'a str>,
+    owner: Option<usize>,
     range: Range<usize>,
     evidence: &'a str,
     uncertain: bool,
     arity: Option<usize>,
 }
 
-fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Site<'a>>> {
+pub(super) fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Site<'a>>> {
     let grammar = match language {
         Language::C => tree_sitter_c::LANGUAGE.into(),
         Language::Cpp => tree_sitter_cpp::LANGUAGE.into(),
@@ -39,7 +46,7 @@ fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Site<'a>>> {
     let mut sites = Vec::new();
     let mut consumed = HashSet::new();
     let mut macros = HashSet::new();
-    let mut bindings = HashSet::new();
+    let mut bindings = HashMap::new();
     let mut stack = vec![tree.root_node()];
     while let Some(node) = stack.pop() {
         if node.is_error() || node.is_missing() {
@@ -100,6 +107,8 @@ fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Site<'a>>> {
                     name,
                     qualifier: None,
                     receiver: None,
+                    receiver_type: None,
+                    owner: enclosing_function(node),
                     range: node.byte_range(),
                     evidence: &source[node.byte_range()],
                     uncertain: true,
@@ -114,7 +123,12 @@ fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Site<'a>>> {
                 Some((Kind::Type, node))
             }
             "identifier" if is_binding(node) => {
-                bindings.insert(&source[node.byte_range()]);
+                let key = (enclosing_function(node), &source[node.byte_range()]);
+                let ty = declared_type(source, node);
+                bindings
+                    .entry(key)
+                    .and_modify(|previous| *previous = None)
+                    .or_insert(ty);
                 continue;
             }
             "identifier" | "field_identifier" if !consumed.contains(&node.id()) && is_use(node) => {
@@ -135,12 +149,15 @@ fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Site<'a>>> {
     }
     for site in &mut sites {
         site.uncertain |= macros.contains(site.name);
+        if let Some(receiver) = site.receiver {
+            site.receiver_type = bindings.get(&(site.owner, receiver)).copied().flatten();
+        }
         // A bare call may invoke a function pointer or a callable object.
-        // Over-approximate shadowing until lexical scope is available.
         if site.kind == Kind::Call
             && site.receiver.is_none()
             && site.qualifier.is_none()
-            && bindings.contains(site.name)
+            && (bindings.contains_key(&(site.owner, site.name))
+                || bindings.contains_key(&(None, site.name)))
         {
             site.kind = Kind::Indirect;
             site.uncertain = true;
@@ -148,6 +165,33 @@ fn extract<'a>(source: &'a str, language: &Language) -> Option<Vec<Site<'a>>> {
     }
     sites.sort_by_key(|site| site.range.start);
     Some(sites)
+}
+
+fn enclosing_function(mut node: Node) -> Option<usize> {
+    while let Some(parent) = node.parent() {
+        if parent.kind() == "function_definition" {
+            return Some(parent.start_byte());
+        }
+        node = parent;
+    }
+    None
+}
+
+// Only a direct by-value declaration supplies a concrete receiver type.
+// Pointers, references, inferred types and repeated bindings stay unknown.
+fn declared_type<'a>(source: &'a str, node: Node) -> Option<&'a str> {
+    let mut declaration = node.parent()?;
+    if declaration.kind() == "init_declarator" {
+        declaration = declaration.parent()?;
+    }
+    if !matches!(declaration.kind(), "declaration" | "parameter_declaration") {
+        return None;
+    }
+    let ty = declaration.child_by_field_name("type")?;
+    if !matches!(ty.kind(), "type_identifier" | "qualified_identifier") {
+        return None;
+    }
+    Some(&source[ty.byte_range()])
 }
 
 fn is_binding(node: Node) -> bool {
@@ -195,7 +239,6 @@ fn site<'tree, 'a>(
     if target.kind() == "field_expression" {
         receiver = Some(&source[target.child_by_field_name("argument")?.byte_range()]);
         target = target.child_by_field_name("field")?;
-        uncertain = true;
     }
     if target.kind() == "qualified_identifier" {
         let start = target.start_byte();
@@ -244,11 +287,175 @@ fn site<'tree, 'a>(
         name: &source[target.byte_range()],
         qualifier,
         receiver,
+        receiver_type: None,
+        owner: enclosing_function(expression),
         range: expression.byte_range(),
         evidence: &source[expression.byte_range()],
         uncertain,
     };
     Some((site, target))
+}
+
+pub(super) fn resolve(
+    index: &SymbolIndex,
+    caller: &Symbol,
+    sites: &[Site<'_>],
+    range: Range<usize>,
+    candidates: &CandidateIndex,
+) -> ScanResult {
+    let mut references = Vec::new();
+    let mut unresolved = Vec::new();
+    let mut seen = HashSet::new();
+    let start = sites.partition_point(|site| site.range.start < range.start);
+    let scope = owner(caller);
+    for site in &sites[start..] {
+        if site.range.start >= range.end {
+            break;
+        }
+        if site.range.end > range.end || site.owner.is_some_and(|offset| offset < range.start) {
+            continue;
+        }
+        let call = !matches!(site.kind, Kind::Type | Kind::Value);
+        let reason = |reason: &str| UnresolvedCall {
+            name: site.name.to_owned(),
+            receiver: site.receiver.map(str::to_owned),
+            evidence: evidence(site),
+            confidence: AMBIGUOUS_CONFIDENCE_CAP,
+            reason: reason.to_owned(),
+        };
+        let namespace = match site.receiver {
+            Some("this") if !scope.is_empty() => scope,
+            Some(_) => match site.receiver_type {
+                Some(ty) => ty,
+                None => {
+                    if call {
+                        unresolved.push(reason("dynamic_receiver"));
+                    }
+                    continue;
+                }
+            },
+            None => site.qualifier.unwrap_or(scope),
+        };
+        if site.uncertain {
+            if call
+                && (site.kind != Kind::Operator
+                    || !candidates
+                        .lookup(index, caller.language.clone(), site.name, "")
+                        .is_empty())
+            {
+                unresolved.push(reason("unsupported_call"));
+            }
+            continue;
+        }
+        // Identical sites in one caller contribute the same graph edges.
+        if !seen.insert((site.kind, site.name, namespace, site.receiver, site.arity)) {
+            continue;
+        }
+        let mut matches = candidates.lookup(index, caller.language.clone(), site.name, "");
+        matches.retain(|target| {
+            if target.file != caller.file && file_local(target) {
+                return false;
+            }
+            let target_scope = owner(target);
+            let constructor = target.kind == SymbolKind::Method
+                && target_scope.rsplit("::").next() == Some(site.name);
+            if constructor && matches!(site.kind, Kind::Constructor | Kind::Call) {
+                return target_scope
+                    .rsplit_once("::")
+                    .map_or("", |(parent, _)| parent)
+                    == namespace;
+            }
+            if target_scope != namespace {
+                return false;
+            }
+            match site.kind {
+                Kind::Type | Kind::Constructor => matches!(
+                    target.kind,
+                    SymbolKind::Class
+                        | SymbolKind::Struct
+                        | SymbolKind::Enum
+                        | SymbolKind::TypeAlias
+                ),
+                Kind::Call | Kind::Operator => {
+                    matches!(target.kind, SymbolKind::Function | SymbolKind::Method)
+                }
+                Kind::Value => true,
+                Kind::Indirect => false,
+            }
+        });
+        if matches
+            .iter()
+            .any(|target| target.kind == SymbolKind::Method)
+            && site.kind == Kind::Constructor
+        {
+            matches.retain(|target| target.kind == SymbolKind::Method);
+        }
+        if matches.is_empty() {
+            if call {
+                unresolved.push(reason("no_visible_target"));
+            }
+            continue;
+        }
+        if call
+            && matches.iter().any(|target| {
+                target.kind == SymbolKind::Method
+                    && target.signature.as_deref().is_some_and(|signature| {
+                        signature
+                            .split_whitespace()
+                            .any(|token| matches!(token, "virtual" | "override" | "final"))
+                    })
+            })
+        {
+            unresolved.push(reason("virtual_dispatch"));
+            continue;
+        }
+        let ambiguous = matches.len() > 1;
+        if call && ambiguous {
+            unresolved.push(reason("ambiguous_overload"));
+        }
+        for target in matches {
+            let callable = call && matches!(target.kind, SymbolKind::Function | SymbolKind::Method);
+            references.push(DirectReference {
+                id: target.id.clone(),
+                name: target.name.clone(),
+                kind: target.kind.to_string(),
+                file: target.file.to_string_lossy().replace('\\', "/"),
+                line_start: target.line_start,
+                evidence: evidence(site),
+                confidence: if callable && !ambiguous {
+                    0.99
+                } else {
+                    AMBIGUOUS_CONFIDENCE_CAP
+                },
+                resolution: if ambiguous {
+                    EdgeResolution::Ambiguous
+                } else {
+                    EdgeResolution::Resolved
+                },
+            });
+        }
+    }
+    finish_scan(references, unresolved)
+}
+
+fn owner(symbol: &Symbol) -> &str {
+    symbol
+        .qualified
+        .rsplit_once("::")
+        .map_or("", |(scope, _)| scope)
+}
+
+fn file_local(symbol: &Symbol) -> bool {
+    symbol.qualified.contains("(anonymous namespace)")
+        || (symbol.kind == SymbolKind::Function
+            && symbol
+                .signature
+                .as_deref()
+                .is_some_and(|text| text.split_whitespace().next() == Some("static")))
+}
+
+fn evidence(site: &Site<'_>) -> String {
+    site.evidence.chars().take(240).collect()
 }
 
 #[cfg(test)]
