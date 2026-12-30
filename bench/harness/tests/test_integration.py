@@ -146,9 +146,7 @@ def test_baseline_executor_on_bats_repo():
         assert result.byte_size > 0
         assert result.byte_size == len(result.content.encode("utf-8"))
         # bats README should mention "bats" somewhere
-        assert "bats" in result.content.lower(), (
-            "Expected 'bats' in README.md content"
-        )
+        assert "bats" in result.content.lower(), "Expected 'bats' in README.md content"
     finally:
         executor.shutdown()
 
@@ -198,7 +196,12 @@ def test_mcp_executor_startup_and_tool_list():
 
         tool_names = {t.name for t in tools}
         # At minimum, the default public tier should be present
-        for expected in ("ensure_project_ready", "locate_code", "read_code_unit", "trace_path"):
+        for expected in (
+            "ensure_project_ready",
+            "locate_code",
+            "read_code_unit",
+            "trace_path",
+        ):
             assert expected in tool_names, (
                 f"Expected tool {expected!r} in MCPExecutor tool list"
             )

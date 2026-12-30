@@ -95,9 +95,7 @@ class BaselineExecutor:
             ),
             ToolDef(
                 name="list_directory",
-                description=(
-                    "List files in a directory with optional glob filtering."
-                ),
+                description=("List files in a directory with optional glob filtering."),
                 parameters={
                     "type": "object",
                     "properties": {
@@ -173,7 +171,9 @@ class BaselineExecutor:
         """Read a file relative to the repo root."""
         full_path = self._resolve_path(arguments["path"])
         content = full_path.read_text(encoding="utf-8")
-        _MAX_CHARS = 40_000  # ~10k tokens, fits in 8k context with room for conversation
+        _MAX_CHARS = (
+            40_000  # ~10k tokens, fits in 8k context with room for conversation
+        )
         if len(content) > _MAX_CHARS:
             return content[:_MAX_CHARS] + f"\n[truncated: file is {len(content)} chars]"
         return content
@@ -191,10 +191,14 @@ class BaselineExecutor:
         _MAX_FILE_BYTES = 512 * 1024  # skip files larger than 512 KB
         _MAX_MATCHES = 200  # cap results to keep context window manageable
 
-        paths = (base,) if single_file else (
-            Path(root) / fname
-            for root, _dirs, files in os.walk(base)
-            for fname in sorted(files)
+        paths = (
+            (base,)
+            if single_file
+            else (
+                Path(root) / fname
+                for root, _dirs, files in os.walk(base)
+                for fname in sorted(files)
+            )
         )
         for fpath in paths:
             try:
@@ -212,7 +216,10 @@ class BaselineExecutor:
                     rel = fpath.relative_to(self._repo_path)  # type: ignore[arg-type]
                     matches.append(f"{rel}:{line_no}:{line}")
                     if len(matches) >= _MAX_MATCHES:
-                        return "\n".join(matches) + f"\n[truncated: more than {_MAX_MATCHES} matches]"
+                        return (
+                            "\n".join(matches)
+                            + f"\n[truncated: more than {_MAX_MATCHES} matches]"
+                        )
 
         return "\n".join(matches) if matches else "No matches found."
 

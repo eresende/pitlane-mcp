@@ -25,18 +25,20 @@ def _prompt_slug(prompt_id: str) -> str:
     return f"{normalized[:48]}-{digest}"
 
 
-def instance_dir(output_dir: str | Path, prompt_id: str, mode: str, run_index: int) -> Path:
+def instance_dir(
+    output_dir: str | Path, prompt_id: str, mode: str, run_index: int
+) -> Path:
     return (
-        Path(output_dir)
-        / "raw"
-        / _prompt_slug(prompt_id)
-        / mode
-        / f"run_{run_index}"
+        Path(output_dir) / "raw" / _prompt_slug(prompt_id) / mode / f"run_{run_index}"
     )
 
 
-def instance_is_complete(output_dir: str | Path, prompt_id: str, mode: str, run_index: int) -> bool:
-    return (instance_dir(output_dir, prompt_id, mode, run_index) / "result.json").exists()
+def instance_is_complete(
+    output_dir: str | Path, prompt_id: str, mode: str, run_index: int
+) -> bool:
+    return (
+        instance_dir(output_dir, prompt_id, mode, run_index) / "result.json"
+    ).exists()
 
 
 def _message_from_dict(data: dict) -> Message:
@@ -60,7 +62,9 @@ def _run_result_from_dict(data: dict) -> RunResult:
         status=data["status"],
         final_answer=data["final_answer"],
         conversation=[_message_from_dict(msg) for msg in data.get("conversation", [])],
-        tool_calls=[ToolCallRecord(**tool_call) for tool_call in data.get("tool_calls", [])],
+        tool_calls=[
+            ToolCallRecord(**tool_call) for tool_call in data.get("tool_calls", [])
+        ],
         token_usage=TokenUsage(**data["token_usage"]),
         total_context_bytes=int(data["total_context_bytes"]),
         wall_clock_seconds=float(data["wall_clock_seconds"]),
@@ -75,7 +79,9 @@ def load_instance_artifacts(
     run_index: int,
 ) -> tuple[RunResult, QualityRecord | None]:
     artifact_dir = instance_dir(output_dir, prompt_id, mode, run_index)
-    result_payload = json.loads((artifact_dir / "result.json").read_text(encoding="utf-8"))
+    result_payload = json.loads(
+        (artifact_dir / "result.json").read_text(encoding="utf-8")
+    )
     quality_path = artifact_dir / "quality.json"
     quality_payload = None
     if quality_path.exists():
@@ -84,7 +90,9 @@ def load_instance_artifacts(
     return _run_result_from_dict(result_payload), quality
 
 
-def load_all_instance_artifacts(output_dir: str | Path) -> tuple[list[RunResult], list[QualityRecord | None]]:
+def load_all_instance_artifacts(
+    output_dir: str | Path,
+) -> tuple[list[RunResult], list[QualityRecord | None]]:
     """Load all per-instance artifacts in deterministic prompt/mode/run order."""
     root = Path(output_dir) / "raw"
     if not root.exists():
@@ -99,8 +107,12 @@ def load_all_instance_artifacts(output_dir: str | Path) -> tuple[list[RunResult]
         if quality_path.exists():
             quality_payload = json.loads(quality_path.read_text(encoding="utf-8"))
         result = _run_result_from_dict(result_payload)
-        quality = QualityRecord(**quality_payload) if quality_payload is not None else None
+        quality = (
+            QualityRecord(**quality_payload) if quality_payload is not None else None
+        )
         collected.append((result, quality))
 
-    collected.sort(key=lambda item: (item[0].prompt_id, item[0].mode, item[0].run_index))
+    collected.sort(
+        key=lambda item: (item[0].prompt_id, item[0].mode, item[0].run_index)
+    )
     return [result for result, _ in collected], [quality for _, quality in collected]

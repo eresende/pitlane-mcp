@@ -40,24 +40,47 @@ from typing import Any, Dict, List, Optional
 # CLI
 # ---------------------------------------------------------------------------
 
+
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Benchmark kiro-cli with/without Pitlane MCP.")
+    p = argparse.ArgumentParser(
+        description="Benchmark kiro-cli with/without Pitlane MCP."
+    )
     p.add_argument("--repo", required=True, help="Repo to run the agent inside.")
-    p.add_argument("--prompts", required=True, help="JSONL file with benchmark prompts.")
-    p.add_argument("--agent-mcp", default="bench-with-mcp", help="kiro-cli agent name with MCP.")
-    p.add_argument("--agent-no-mcp", default="bench-no-mcp", help="kiro-cli agent name without MCP.")
-    p.add_argument("--model", default="claude-haiku-4.5", help="Model to use for both agents.")
-    p.add_argument("--timeout", type=int, default=300, help="Per-run timeout in seconds (default: 300).")
+    p.add_argument(
+        "--prompts", required=True, help="JSONL file with benchmark prompts."
+    )
+    p.add_argument(
+        "--agent-mcp", default="bench-with-mcp", help="kiro-cli agent name with MCP."
+    )
+    p.add_argument(
+        "--agent-no-mcp",
+        default="bench-no-mcp",
+        help="kiro-cli agent name without MCP.",
+    )
+    p.add_argument(
+        "--model", default="claude-haiku-4.5", help="Model to use for both agents."
+    )
+    p.add_argument(
+        "--timeout",
+        type=int,
+        default=300,
+        help="Per-run timeout in seconds (default: 300).",
+    )
     p.add_argument("--runs", type=int, default=1, help="Repeats per prompt per agent.")
     p.add_argument("--out", default="benchmark_out_kiro", help="Output directory.")
-    p.add_argument("--prompt-suffix", default="", help="Suffix appended to every prompt.")
-    p.add_argument("--dry-run", action="store_true", help="Print commands without running.")
+    p.add_argument(
+        "--prompt-suffix", default="", help="Suffix appended to every prompt."
+    )
+    p.add_argument(
+        "--dry-run", action="store_true", help="Print commands without running."
+    )
     return p.parse_args()
 
 
 # ---------------------------------------------------------------------------
 # Prompt loading
 # ---------------------------------------------------------------------------
+
 
 def load_prompts(path: Path) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
@@ -145,12 +168,17 @@ def parse_output(stdout: str, stderr: str = "") -> Dict[str, Any]:
 
     # Count distinct pitlane MCP calls specifically — match tool invocation lines,
     # not just any line containing the word "pitlane" (e.g. file paths).
-    pitlane_calls = [l for l in tool_lines if re.search(
-        r"(Running tool|using tool).*(index_project|search_symbols|get_symbol|get_file_outline"
-        r"|find_usages|get_lines|get_index_stats|watch_project|wait_for_embeddings|get_project_outline)"
-        r"|from mcp server.*pitlane",
-        l, re.IGNORECASE,
-    )]
+    pitlane_calls = [
+        l
+        for l in tool_lines
+        if re.search(
+            r"(Running tool|using tool).*(index_project|search_symbols|get_symbol|get_file_outline"
+            r"|find_usages|get_lines|get_index_stats|watch_project|wait_for_embeddings|get_project_outline)"
+            r"|from mcp server.*pitlane",
+            l,
+            re.IGNORECASE,
+        )
+    ]
 
     return {
         "tool_call_count": len(tool_lines),
@@ -166,6 +194,7 @@ def parse_output(stdout: str, stderr: str = "") -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Single run
 # ---------------------------------------------------------------------------
+
 
 def run_once(
     repo: Path,
@@ -190,10 +219,13 @@ def run_once(
     raw_dir.mkdir(parents=True, exist_ok=True)
 
     cmd = [
-        "kiro-cli", "chat",
+        "kiro-cli",
+        "chat",
         "--no-interactive",
-        "--agent", agent,
-        "--model", model,
+        "--agent",
+        agent,
+        "--model",
+        model,
     ]
 
     # For the no-mcp agent, explicitly restrict tools to prevent MCP leakage
@@ -209,8 +241,11 @@ def run_once(
     if dry_run:
         print("DRY RUN:", " ".join(cmd))
         return {
-            "prompt_id": prompt_id, "category": category,
-            "agent": agent, "run_index": run_index, "status": "dry_run",
+            "prompt_id": prompt_id,
+            "category": category,
+            "agent": agent,
+            "run_index": run_index,
+            "status": "dry_run",
         }
 
     start = time.perf_counter()
@@ -230,19 +265,36 @@ def run_once(
         timed_out = False
     except subprocess.TimeoutExpired as e:
         elapsed = round(time.perf_counter() - start, 3)
-        stdout = (e.stdout or b"").decode("utf-8", errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        stderr = (e.stderr or b"").decode("utf-8", errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+        stdout = (
+            (e.stdout or b"").decode("utf-8", errors="replace")
+            if isinstance(e.stdout, bytes)
+            else (e.stdout or "")
+        )
+        stderr = (
+            (e.stderr or b"").decode("utf-8", errors="replace")
+            if isinstance(e.stderr, bytes)
+            else (e.stderr or "")
+        )
         (raw_dir / "stdout.txt").write_text(stdout, encoding="utf-8")
-        (raw_dir / "stderr.txt").write_text(f"TIMEOUT after {timeout}s\n{stderr}", encoding="utf-8")
+        (raw_dir / "stderr.txt").write_text(
+            f"TIMEOUT after {timeout}s\n{stderr}", encoding="utf-8"
+        )
         print(f"  → TIMEOUT after {timeout}s")
         return {
-            "prompt_id": prompt_id, "category": category,
-            "agent": agent, "run_index": run_index,
-            "status_code": -1, "latency_seconds": elapsed,
-            "reported_time_s": None, "credits_used": None,
-            "tool_call_count": None, "pitlane_call_count": None,
-            "answer_chars": 0, "answer_preview": "TIMEOUT",
-            "tool_lines": [], "pitlane_lines": [],
+            "prompt_id": prompt_id,
+            "category": category,
+            "agent": agent,
+            "run_index": run_index,
+            "status_code": -1,
+            "latency_seconds": elapsed,
+            "reported_time_s": None,
+            "credits_used": None,
+            "tool_call_count": None,
+            "pitlane_call_count": None,
+            "answer_chars": 0,
+            "answer_preview": "TIMEOUT",
+            "tool_lines": [],
+            "pitlane_lines": [],
             "raw_dir": str(raw_dir),
         }
     finally:
@@ -281,10 +333,18 @@ def run_once(
 # ---------------------------------------------------------------------------
 
 FLAT_FIELDS = [
-    "prompt_id", "category", "agent", "run_index",
-    "status_code", "latency_seconds", "reported_time_s", "credits_used",
-    "tool_call_count", "pitlane_call_count",
-    "answer_chars", "answer_preview",
+    "prompt_id",
+    "category",
+    "agent",
+    "run_index",
+    "status_code",
+    "latency_seconds",
+    "reported_time_s",
+    "credits_used",
+    "tool_call_count",
+    "pitlane_call_count",
+    "answer_chars",
+    "answer_preview",
 ]
 
 SCORE_FIELDS = ["prompt_id", "category", "agent", "run_index", "score_0_3", "notes"]
@@ -321,10 +381,24 @@ def summarize(rows: List[Dict[str, Any]]) -> str:
         by_agent.setdefault(row["agent"], []).append(row)
 
     for agent, items in sorted(by_agent.items()):
-        lats = [r["latency_seconds"] for r in items if isinstance(r.get("latency_seconds"), float)]
-        tools = [r["tool_call_count"] for r in items if isinstance(r.get("tool_call_count"), int)]
-        pitlane = [r["pitlane_call_count"] for r in items if isinstance(r.get("pitlane_call_count"), int)]
-        credits = [r["credits_used"] for r in items if isinstance(r.get("credits_used"), float)]
+        lats = [
+            r["latency_seconds"]
+            for r in items
+            if isinstance(r.get("latency_seconds"), float)
+        ]
+        tools = [
+            r["tool_call_count"]
+            for r in items
+            if isinstance(r.get("tool_call_count"), int)
+        ]
+        pitlane = [
+            r["pitlane_call_count"]
+            for r in items
+            if isinstance(r.get("pitlane_call_count"), int)
+        ]
+        credits = [
+            r["credits_used"] for r in items if isinstance(r.get("credits_used"), float)
+        ]
 
         avg = lambda xs: round(sum(xs) / len(xs), 2) if xs else None
         lines.append(
@@ -340,6 +414,7 @@ def summarize(rows: List[Dict[str, Any]]) -> str:
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+
 
 def main() -> int:
     args = parse_args()
@@ -359,7 +434,9 @@ def main() -> int:
 
     total = len(prompts) * len(agents) * args.runs
     print(f"Repo:    {repo}")
-    print(f"Prompts: {len(prompts)}  Agents: {agents}  Runs: {args.runs}  Total: {total}")
+    print(
+        f"Prompts: {len(prompts)}  Agents: {agents}  Runs: {args.runs}  Total: {total}"
+    )
     print(f"Model:   {args.model}")
     print(f"Output:  {out_dir}")
     if args.dry_run:
