@@ -11,7 +11,7 @@
 //! `-isystem` and `-idirafter` paths, and `-D`/`-U` operations. Response files and
 //! shell operators are unsupported. Flags and defines alone cannot implement
 //! preprocessing, template instantiation or compiler-grade semantic resolution.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -178,6 +178,37 @@ impl Entry {
 }
 
 impl Configuration {
+    /// Resolve only against the eligible file inventory. The same include in a
+    /// shared header can resolve differently under each translation unit.
+    pub fn resolve_include(
+        &self,
+        from: &Path,
+        name: &str,
+        quoted: bool,
+        files: &HashSet<PathBuf>,
+    ) -> Option<PathBuf> {
+        let local = from.parent().filter(|_| quoted);
+        let directories = [
+            IncludeKind::Quote,
+            IncludeKind::User,
+            IncludeKind::System,
+            IncludeKind::After,
+        ]
+        .into_iter()
+        .filter(|kind| quoted || *kind != IncludeKind::Quote)
+        .flat_map(|kind| {
+            self.includes
+                .iter()
+                .filter(move |(category, _)| *category == kind)
+                .map(|(_, directory)| directory.as_path())
+        });
+        local
+            .into_iter()
+            .chain(directories)
+            .map(|directory| normalize_path(&directory.join(name)))
+            .find(|candidate| files.contains(candidate))
+    }
+
     fn parse_flags(&mut self, arguments: &[String]) -> Result<()> {
         let mut args = arguments.iter();
         let mut standard = None;
@@ -352,6 +383,42 @@ mod tests {
         assert_eq!(
             alternatives[1].macros,
             [Macro::Define(r#"MSG="a b""#.into())]
+        );
+    }
+
+    #[test]
+    fn include_search_uses_category_order_and_quoted_local_precedence() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let (_, configuration) = Entry::parse(root, json!({
+            "directory": "build",
+            "file": "../main.cpp",
+            "command": "cc -idirafter ../last -isystem ../system -I../first -I../second -iquote ../quote"
+        })).unwrap();
+        let source = root.join("src/shared.h");
+        let mut files: HashSet<_> = ["src", "quote", "first", "second", "system", "last"]
+            .into_iter()
+            .map(|dir| root.join(dir).join("pick.h"))
+            .collect();
+        for dir in ["src", "quote", "first", "second", "system", "last"] {
+            let path = root.join(dir).join("pick.h");
+            assert_eq!(
+                configuration.resolve_include(&source, "pick.h", true, &files),
+                Some(path.clone())
+            );
+            assert_eq!(
+                configuration.resolve_include(&source, "pick.h", false, &files),
+                Some(if matches!(dir, "src" | "quote") {
+                    root.join("first/pick.h")
+                } else {
+                    path.clone()
+                })
+            );
+            files.remove(&path);
+        }
+        assert_eq!(
+            configuration.resolve_include(&source, "pick.h", true, &files),
+            None
         );
     }
 
