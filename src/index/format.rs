@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use crate::index::SymbolIndex;
 use crate::indexer::language::{Symbol, SymbolId};
 
 /// Current persisted index metadata schema version.
-pub const INDEX_SCHEMA_VERSION: u32 = 8;
+pub const INDEX_SCHEMA_VERSION: u32 = 9;
 // Older indexes begin with the symbol count, which can equal the schema version.
 const INDEX_MAGIC: [u8; 4] = *b"PLIX";
 
@@ -19,6 +19,8 @@ const INDEX_MAGIC: [u8; 4] = *b"PLIX";
 struct IndexOnDisk {
     symbols: HashMap<SymbolId, Symbol>,
     graph: NavigationGraph,
+    c_family_files: HashSet<PathBuf>,
+    project_root: PathBuf,
 }
 
 /// Metadata stored alongside the index
@@ -166,6 +168,8 @@ pub fn save_index(index: &SymbolIndex, index_path: &Path) -> anyhow::Result<()> 
     let on_disk = IndexOnDisk {
         symbols: index.symbols.clone(),
         graph: index.graph.clone(),
+        c_family_files: index.c_family_files.clone(),
+        project_root: index.project_root.clone(),
     };
 
     let encoded = bincode::serde::encode_to_vec(
@@ -198,6 +202,8 @@ pub fn load_index(index_path: &Path) -> anyhow::Result<SymbolIndex> {
     let mut index = SymbolIndex {
         symbols: on_disk.symbols,
         graph: on_disk.graph,
+        c_family_files: on_disk.c_family_files,
+        project_root: on_disk.project_root,
         ..Default::default()
     };
     index.rebuild_secondary_indexes();

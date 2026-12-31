@@ -39,7 +39,17 @@ This page describes the language coverage exposed by `pitlane-mcp`.
 
 The graph parses each source file once, including inline definitions in headers. It uses call expressions, explicit qualification and simple by-value receiver declarations to identify candidate targets. Type mentions and identifier uses produce reference edges. Comments, strings and declaration names do not produce calls. When parsing fails, the graph omits those sites.
 
-Multiple matching targets produce ambiguous references. Unknown receivers, indirect calls and recognized virtual methods remain unresolved. The graph does not expand macros, instantiate templates, infer arbitrary receiver types or determine dynamic dispatch. It recognizes explicit qualified operator calls and selected constructor forms. Infix operators alone cannot establish an overload. The resolver uses indexed scope and file-local linkage, without checking include visibility.
+Multiple matching targets produce ambiguous references. Unknown receivers, indirect calls and recognized virtual methods remain unresolved. The graph does not expand macros, instantiate templates, infer arbitrary receiver types or determine dynamic dispatch. It recognizes explicit qualified operator calls and selected constructor forms. Infix operators alone cannot establish an overload. The resolver uses indexed scope, include visibility and file-local linkage.
+
+### Include visibility
+
+For quoted directives, the graph checks the including file's directory first, then the project root. Angle brackets use the project root as a possible match. Paths are normalized lexically and must identify an indexed C-family file. Each include records its source line, directive text, kind, conditional status and optional target. Revision analysis uses the same lookup within the snapshot, including forwarding headers with no symbols.
+
+The graph caches each translation unit's transitive include closure during a build. Cycles terminate when a file is revisited. A header can participate in several translation units. If their visible candidates differ, the graph retains the alternatives as ambiguous references. A standalone header can resolve calls to its own definitions, while cross-file targets depend on the missing context.
+
+Missing headers, system includes, macro-generated paths and conditional directives leave the translation unit incomplete. Possible calls retain reference evidence and the unresolved reason `incomplete_include_context`. An unobserved declaration may come from unavailable source or compiler configuration. The graph does not expand macros, evaluate preprocessor conditions or infer compiler search directories.
+
+Run `cargo bench --bench indexing -- cpp_includes` to measure graph builds for cycles of 128 and 1,024 headers, with equally many unrelated definitions of the same name and 64 callers.
 
 ## C and C++ declarations
 
@@ -100,5 +110,5 @@ type of the same kind can shift subsequent ordinals. Identity is syntactic, so
 different spellings of equivalent C++ types may produce different IDs.
 
 After upgrading, run `ensure_project_ready` or `index_project` to rebuild
-older caches. Schema 8 stores declaration links and requires a fresh index.
+older caches. Schema 9 stores declaration links and include visibility and requires a fresh index.
 Refresh saved C function IDs and C++ IDs from the new index.

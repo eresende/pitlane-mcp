@@ -84,7 +84,7 @@ fn bench_cpp_overloads(c: &mut Criterion) {
         }
         fs::write(
             project.path().join("caller.cpp"),
-            "void caller() { ns0::work(1); ns0::work(2); ns0::work(3); }",
+            "#include \"ns0.hpp\"\nvoid caller() { ns0::work(1); ns0::work(2); ns0::work(3); }",
         )
         .unwrap();
         let (index, _) = indexer.index_project(project.path(), &[]).unwrap();
@@ -97,5 +97,45 @@ fn bench_cpp_overloads(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_index_project, bench_cpp_overloads);
+fn bench_cpp_includes(c: &mut Criterion) {
+    let mut group = c.benchmark_group("cpp_includes");
+    let indexer = Indexer::new(build_default_registry());
+    for depth in [128, 1024] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        for n in 0..depth {
+            let next = (n + 1) % depth;
+            fs::write(
+                root.join(format!("h{n}.hpp")),
+                format!("#include \"h{next}.hpp\"\n"),
+            )
+            .unwrap();
+            fs::write(root.join(format!("other{n}.cpp")), "static void work() {}").unwrap();
+        }
+        fs::write(root.join("work.hpp"), "inline void work() {}").unwrap();
+        fs::write(
+            root.join("h0.hpp"),
+            "#include \"work.hpp\"\n#include \"h1.hpp\"\n",
+        )
+        .unwrap();
+        let mut caller = String::from("#include \"h0.hpp\"\n");
+        for n in 0..64 {
+            caller.push_str(&format!("void caller{n}() {{ work(); }}\n"));
+        }
+        fs::write(root.join("main.cpp"), caller).unwrap();
+        let (index, _) = indexer.index_project(root, &[]).unwrap();
+        assert_eq!(index.graph.outgoing.len(), 64);
+        group.bench_with_input(BenchmarkId::new("graph", depth), &index, |b, index| {
+            b.iter(|| build_navigation_graph(index));
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_index_project,
+    bench_cpp_overloads,
+    bench_cpp_includes
+);
 criterion_main!(benches);

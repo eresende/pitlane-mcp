@@ -299,7 +299,7 @@ mod tests {
         add(&mut index, "api.h", header);
         add(&mut index, "api.c", implementation);
         let graph = build_navigation_graph_with_source(&index, |s| {
-            Ok(if s.file.ends_with("api.h") {
+            Ok(if s.ends_with("api.h") {
                 header
             } else {
                 implementation
@@ -456,7 +456,7 @@ mod tests {
         add(&mut index, "api.cpp", source);
         add(&mut index, "other.cpp", other);
         let graph = build_navigation_graph_with_source(&index, |s| {
-            Ok(if s.file.ends_with("api.cpp") {
+            Ok(if s.ends_with("api.cpp") {
                 source
             } else {
                 other
@@ -518,5 +518,35 @@ mod tests {
             build(&index).declaration_links[&id],
             DeclarationLink::External
         );
+    }
+
+    #[test]
+    fn included_declaration_resolves_to_external_definition_only_when_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (name, source) in [
+            ("api.h", "int work(int);"),
+            ("api.c", "int work(int x) { return x; }"),
+            (
+                "main.c",
+                "#include \"api.h\"\nint run(void) { return work(1); }",
+            ),
+            ("other.c", "int outside(void) { return work(1); }"),
+        ] {
+            std::fs::write(root.join(name), source).unwrap();
+        }
+        let indexer =
+            crate::indexer::Indexer::new(crate::indexer::registry::build_default_registry());
+        let (index, _) = indexer.index_project(root, &[]).unwrap();
+        let caller = index.symbols.values().find(|s| s.name == "run").unwrap();
+        let outside = index
+            .symbols
+            .values()
+            .find(|s| s.name == "outside")
+            .unwrap();
+        let edge = &index.graph.outgoing[&caller.id][0];
+        assert_eq!(edge.relation, crate::graph::EdgeRelation::Calls);
+        assert!(index.symbols[&edge.symbol_id].file.ends_with("api.c"));
+        assert!(!index.graph.outgoing.contains_key(&outside.id));
     }
 }

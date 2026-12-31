@@ -5,7 +5,7 @@ pub mod repo_profile;
 
 use crate::graph::NavigationGraph;
 use crate::indexer::language::{Language, Symbol, SymbolId, SymbolKind};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,6 +16,9 @@ pub struct SymbolIndex {
     pub by_kind: HashMap<SymbolKind, Vec<SymbolId>>,
     pub by_language: HashMap<Language, Vec<SymbolId>>,
     pub graph: NavigationGraph,
+    /// Includes forwarding headers and translation units with no indexed symbols.
+    pub(crate) c_family_files: HashSet<PathBuf>,
+    pub(crate) project_root: PathBuf,
     /// Index revision loaded from `IndexMeta.revision` and bumped by the
     /// watcher on every flush. Not part of the on-disk index serialization.
     /// Not serialized; navigation responses surface this as `index_revision`.
@@ -67,6 +70,9 @@ impl SymbolIndex {
             .clone();
         symbol.file = interned;
 
+        if matches!(symbol.language, Language::C | Language::Cpp) {
+            self.c_family_files.insert((*symbol.file).clone());
+        }
         let id = symbol.id.clone();
         let previous = self.symbols.get(&id);
         update_membership(
@@ -97,6 +103,7 @@ impl SymbolIndex {
     }
 
     pub fn remove_file(&mut self, path: &PathBuf) {
+        self.c_family_files.remove(path);
         if let Some(ids) = self.by_file.remove(path) {
             self.file_interner.remove(path);
             for id in &ids {
@@ -131,6 +138,9 @@ impl SymbolIndex {
 
         // Pass 3: rebuild the secondary indexes.
         for sym in self.symbols.values() {
+            if matches!(sym.language, Language::C | Language::Cpp) {
+                self.c_family_files.insert((*sym.file).clone());
+            }
             let id = sym.id.clone();
             self.by_file
                 .entry((*sym.file).clone())
