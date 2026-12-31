@@ -1,3 +1,5 @@
+mod cpp;
+
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 
@@ -195,23 +197,35 @@ pub(crate) fn build_navigation_graph_with_source(
             };
             sources.insert(sym.file.as_ref().clone(), source);
         }
+    }
+
+    // Parse each C-family file once, including header-only and historical sources.
+    let mut cpp_sites = HashMap::new();
+    for sym in index.symbols.values() {
         let Some(source_text) = sources.get(sym.file.as_ref()) else {
             continue;
         };
         let Some(symbol_source) = source_text.get(sym.byte_start..sym.byte_end) else {
             continue;
         };
-        let imports = imports_by_file
-            .entry(sym.file.as_ref().clone())
-            .or_insert_with(|| parse_imports(&sym.language, source_text));
-        let scanned = scan_direct_references(
-            index,
-            sym,
-            symbol_source,
-            source_text,
-            Some(imports),
-            &candidates,
-        );
+        let scanned = if matches!(sym.language, Language::C | Language::Cpp) {
+            let sites = cpp_sites
+                .entry(sym.file.as_ref())
+                .or_insert_with(|| cpp::extract(source_text, &sym.language).unwrap_or_default());
+            cpp::resolve(index, sym, sites, sym.byte_start..sym.byte_end, &candidates)
+        } else {
+            let imports = imports_by_file
+                .entry(sym.file.as_ref().clone())
+                .or_insert_with(|| parse_imports(&sym.language, source_text));
+            scan_direct_references(
+                index,
+                sym,
+                symbol_source,
+                source_text,
+                Some(imports),
+                &candidates,
+            )
+        };
         if !scanned.unresolved.is_empty() {
             graph
                 .unresolved_calls
@@ -408,6 +422,16 @@ fn scan_direct_references(
     file_imports: Option<&[ImportBinding]>,
     candidates: &CandidateIndex,
 ) -> ScanResult {
+    if matches!(sym.language, Language::C | Language::Cpp) {
+        let range = sym.byte_start..sym.byte_end;
+        let (source, range) = if file_source.get(range.clone()) == Some(source_text) {
+            (file_source, range)
+        } else {
+            (source_text, 0..source_text.len())
+        };
+        let sites = cpp::extract(source, &sym.language).unwrap_or_default();
+        return cpp::resolve(index, sym, &sites, range, candidates);
+    }
     let mut refs = Vec::new();
     let mut unresolved = Vec::new();
     let mut ast_call_names = HashSet::new();
@@ -449,6 +473,10 @@ fn scan_direct_references(
         scan_generic_direct_references(index, sym, source_text, cap_generic_confidence, candidates);
     generic.retain(|reference| !ast_call_names.contains(&reference.name));
     refs.extend(generic);
+    finish_scan(refs, unresolved)
+}
+
+fn finish_scan(mut refs: Vec<DirectReference>, mut unresolved: Vec<UnresolvedCall>) -> ScanResult {
     sort_direct_references(&mut refs);
     unresolved.sort_by(|a, b| {
         a.name
@@ -1186,15 +1214,14 @@ fn scan_generic_direct_references(
         .into_iter()
         // Candidate resolution is restricted to the referencing symbol's
         // language: a name match in another language is not a call.
-        .flat_map(|name| candidates.lookup(index, sym.language.clone(), name, &sym.id))
-        .map(|candidate| {
-            // A name that resolves to multiple same-language candidates is
-            // ambiguous: a name match cannot distinguish which one (if any)
-            // is actually called.
-            let ambiguous = candidates
-                .lookup(index, sym.language.clone(), &candidate.name, &sym.id)
-                .len()
-                > 1;
+        .flat_map(|name| {
+            let matches = candidates.lookup(index, sym.language.clone(), name, &sym.id);
+            let ambiguous = matches.len() > 1;
+            matches
+                .into_iter()
+                .map(move |candidate| (candidate, ambiguous))
+        })
+        .map(|(candidate, ambiguous)| {
             let (evidence, mut confidence) = reference_evidence(
                 source_text,
                 &cleaned,
@@ -1882,6 +1909,169 @@ mod tests {
             .into_iter()
             .flatten()
             .find(|edge| edge.symbol_id == to.id)
+    }
+
+    #[test]
+    fn cpp_header_calls_require_ast_and_scope_evidence() {
+        let source = r#"
+            inline void target() {}
+            struct Widget {
+                Widget(int n) {}
+                void run() {}
+                void start() { this->run(); }
+            };
+            struct Other { void run() {} };
+            inline void caller() {
+                target();
+                Widget w(1);
+                w.run();
+                Widget::run();
+                auto ptr = target;
+            }
+        "#;
+        let index = build_index_files(&[("header.hpp", source)]);
+        let caller = index.symbols.values().find(|s| s.name == "caller").unwrap();
+        let edges = &index.graph.outgoing[&caller.id];
+        let calls: HashSet<_> = edges
+            .iter()
+            .filter(|e| e.relation == EdgeRelation::Calls)
+            .map(|e| index.symbols[&e.symbol_id].qualified.as_str())
+            .collect();
+        assert_eq!(
+            calls,
+            HashSet::from(["target", "Widget::Widget", "Widget::run"])
+        );
+        let start = index.symbols.values().find(|s| s.name == "start").unwrap();
+        assert!(index.graph.outgoing[&start.id].iter().any(|e| {
+            e.relation == EdgeRelation::Calls
+                && index.symbols[&e.symbol_id].qualified == "Widget::run"
+        }));
+        let target = index.symbols.values().find(|s| s.name == "target").unwrap();
+        assert!(index.graph.incoming[&target.id]
+            .iter()
+            .any(|e| e.symbol_id == caller.id && e.relation == EdgeRelation::Calls));
+        let mut uncached = index.clone();
+        uncached.graph = NavigationGraph::default();
+        let refs = collect_direct_references(&uncached, caller, Some(source));
+        assert!(refs
+            .iter()
+            .any(|r| r.name == "target" && r.evidence == "target()"));
+    }
+
+    #[test]
+    fn cpp_virtual_and_indirect_calls_do_not_gain_call_confidence() {
+        let index = build_index_files(&[(
+            "virtual.hpp",
+            r#"
+            struct Base {
+                virtual void run() {}
+                void caller() { this->run(); }
+            };
+        "#,
+        )]);
+        let caller = index.symbols.values().find(|s| s.name == "caller").unwrap();
+        assert!(outgoing_edge(&index, "caller", "run").is_none());
+        assert!(index.graph.unresolved_calls[&caller.id]
+            .iter()
+            .any(|c| c.reason == "virtual_dispatch"));
+    }
+
+    #[test]
+    fn cpp_recursion_keeps_the_caller_in_the_candidate_set() {
+        let index = build_index_files(&[("rec.hpp", "inline void recurse() { recurse(); }")]);
+        assert_eq!(
+            outgoing_edge(&index, "recurse", "recurse")
+                .unwrap()
+                .relation,
+            EdgeRelation::Calls
+        );
+    }
+
+    #[test]
+    fn cpp_unknown_receivers_and_overloads_are_unresolved() {
+        let index = build_index_files(&[
+            ("one.hpp", "inline void work(int) {}"),
+            ("two.hpp", "inline void work(double) {}"),
+            (
+                "main.cpp",
+                r#"
+                struct Widget { void run() {} };
+                void caller(Widget *p) {
+                    work(1);
+                    p->run();
+                    missing.run();
+                }
+            "#,
+            ),
+        ]);
+        let caller = index.symbols.values().find(|s| s.name == "caller").unwrap();
+        let edges = &index.graph.outgoing[&caller.id];
+        assert!(!edges.iter().any(|e| e.relation == EdgeRelation::Calls));
+        assert_eq!(
+            edges
+                .iter()
+                .filter(|e| e.resolution == EdgeResolution::Ambiguous)
+                .count(),
+            2
+        );
+        let unresolved = &index.graph.unresolved_calls[&caller.id];
+        assert!(unresolved
+            .iter()
+            .any(|c| c.name == "work" && c.reason == "ambiguous_overload"));
+        assert!(unresolved
+            .iter()
+            .any(|c| c.receiver.as_deref() == Some("missing")));
+        assert!(unresolved
+            .iter()
+            .any(|c| c.receiver.as_deref() == Some("p")));
+    }
+
+    #[test]
+    fn cpp_non_calls_and_unsupported_expressions_do_not_gain_call_confidence() {
+        let index = build_index_files(&[(
+            "only.hpp",
+            r#"
+            #define APPLY(x) helper(x)
+            class Box {};
+            inline void helper(int) {}
+            inline void caller(Box value, void (*helper)(int)) {
+                // helper(1);
+                const char *s = "helper(2)";
+                void helper(int);
+                auto ptr = helper;
+                APPLY(3);
+                helper(4);
+                helper<int>(5);
+                (*ptr)(6);
+                value + value;
+            }
+        "#,
+        )]);
+        let caller = index.symbols.values().find(|s| s.name == "caller").unwrap();
+        let edges = &index.graph.outgoing[&caller.id];
+        assert!(edges.iter().all(|e| e.relation == EdgeRelation::References));
+        assert!(edges
+            .iter()
+            .any(|e| index.symbols[&e.symbol_id].name == "Box"));
+        let unresolved = &index.graph.unresolved_calls[&caller.id];
+        assert!(unresolved.iter().any(|c| c.name == "APPLY"));
+        assert!(unresolved
+            .iter()
+            .any(|c| c.name == "helper" && c.evidence == "helper(4)"));
+    }
+
+    #[test]
+    fn c_static_functions_are_file_local_and_non_calls_stay_references() {
+        let index = build_index_files(&[
+            ("one.c", "static void local(void) {} void helper(void) {}"),
+            (
+                "two.c",
+                "void caller(void) { local(); void (*ptr)(void) = helper; }",
+            ),
+        ]);
+        assert!(outgoing_edge(&index, "caller", "local").is_none());
+        let edge = outgoing_edge(&index, "caller", "helper").unwrap();
+        assert_eq!(edge.relation, EdgeRelation::References);
     }
 
     #[test]

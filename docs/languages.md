@@ -35,6 +35,12 @@ This page describes the language coverage exposed by `pitlane-mcp`.
 - Svelte indexing covers embedded `<script>` and `<script lang="ts">` blocks only. Template and style sections are not indexed.
 - Coverage is intentionally symbol-oriented rather than full semantic compilation. The goal is practical navigation for agents, not a full compiler front-end.
 
+## C and C++ navigation graph
+
+The graph parses each source file once, including inline definitions in headers. It uses call expressions, explicit qualification and simple by-value receiver declarations to identify candidate targets. Type mentions and identifier uses produce reference edges. Comments, strings and declaration names do not produce calls. When parsing fails, the graph omits those sites.
+
+Multiple matching targets produce ambiguous references. Unknown receivers, indirect calls and recognized virtual methods remain unresolved. The graph does not expand macros, instantiate templates, infer arbitrary receiver types or determine dynamic dispatch. It recognizes explicit qualified operator calls and selected constructor forms. Infix operators alone cannot establish an overload. The resolver uses indexed scope and file-local linkage, without checking include visibility.
+
 ## C and C++ declarations
 
 C prototypes, C++ free functions and methods, and standalone named type forward
