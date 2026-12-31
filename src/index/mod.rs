@@ -5,7 +5,7 @@ pub mod repo_profile;
 
 use crate::graph::NavigationGraph;
 use crate::indexer::language::{Language, Symbol, SymbolId, SymbolKind};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,6 +16,12 @@ pub struct SymbolIndex {
     pub by_kind: HashMap<SymbolKind, Vec<SymbolId>>,
     pub by_language: HashMap<Language, Vec<SymbolId>>,
     pub graph: NavigationGraph,
+    /// Build input used for this snapshot, persisted separately in IndexMeta.
+    pub(crate) compilation_fingerprint: Option<String>,
+    pub(crate) compilation_diagnostics: Vec<String>,
+    pub(crate) compilation_languages: BTreeMap<PathBuf, bool>,
+    pub(crate) compilation_configurations:
+        BTreeMap<PathBuf, crate::indexer::compile_commands::Configuration>,
     /// Includes forwarding headers and translation units with no indexed symbols.
     pub(crate) c_family_files: HashSet<PathBuf>,
     pub(crate) project_root: PathBuf,
@@ -59,6 +65,14 @@ fn update_membership<K: Clone + Eq + std::hash::Hash>(
 impl SymbolIndex {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn effective_extension<'a>(&self, path: &std::path::Path, ext: &'a str) -> &'a str {
+        match self.compilation_languages.get(path) {
+            Some(true) => "cpp",
+            Some(false) => "c",
+            None => ext,
+        }
     }
 
     pub fn insert(&mut self, mut symbol: Symbol) {

@@ -367,6 +367,17 @@ pub(super) fn resolve(
             continue;
         }
         let mut matches = candidates.lookup(index, caller.language.clone(), site.name, "");
+        if !index.compilation_configurations.is_empty() {
+            // A single shared-header inventory can represent both C and C++
+            // consumers. Visibility checks the unit and marks cross-grammar
+            // matches uncertain before declaration links are applied.
+            let other = if caller.language == Language::C {
+                Language::Cpp
+            } else {
+                Language::C
+            };
+            matches.extend(candidates.lookup(index, other, site.name, ""));
+        }
         matches.retain(|target| {
             let target_scope = owner(target);
             let constructor = target.kind == SymbolKind::Method

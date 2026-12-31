@@ -80,6 +80,7 @@ pub async fn find_usages(params: FindUsagesParams) -> anyhow::Result<Value> {
             &project_path,
             &symbol_name,
             &present_extensions,
+            &index,
             &mut usages,
         );
         if usages.len() >= max_collect {
@@ -112,6 +113,7 @@ pub async fn find_usages(params: FindUsagesParams) -> anyhow::Result<Value> {
                 &project_path,
                 &symbol_name,
                 &present_extensions,
+                &index,
                 &mut usages,
             );
             if usages.len() >= max_collect {
@@ -164,9 +166,16 @@ fn append_usages_for_file(
     project_path: &Path,
     symbol_name: &str,
     present_extensions: &[String],
+    index: &crate::index::SymbolIndex,
     usages: &mut Vec<Value>,
 ) {
-    let hits = match search_file_ast_in(path, symbol_name, present_extensions) {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let hits = match search_file_ast_in(
+        path,
+        symbol_name,
+        present_extensions,
+        index.effective_extension(path, ext),
+    ) {
         Ok(hits) => hits,
         Err(_) => return,
     };
@@ -188,7 +197,12 @@ fn append_usages_for_file(
 /// identifiers are never returned.
 #[cfg(test)]
 fn search_file_ast(path: &Path, name: &str) -> anyhow::Result<Vec<(usize, usize, String)>> {
-    search_file_ast_in(path, name, &[])
+    search_file_ast_in(
+        path,
+        name,
+        &[],
+        path.extension().and_then(|e| e.to_str()).unwrap_or(""),
+    )
 }
 
 /// Like [`search_file_ast`], but classifies C/C++ headers with the project's
@@ -197,9 +211,8 @@ fn search_file_ast_in(
     path: &Path,
     name: &str,
     present_extensions: &[String],
+    ext: &str,
 ) -> anyhow::Result<Vec<(usize, usize, String)>> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-
     // Skip oversized files (same guard as the indexer)
     let Some(metadata) = regular_file_metadata(path)? else {
         return Ok(vec![]);

@@ -47,7 +47,7 @@ pub async fn search_content(params: SearchContentParams) -> anyhow::Result<Value
     }
 
     let canonical = resolve_project_path(&params.project)?;
-    let _index = load_project_index(&params.project)?;
+    let index = load_project_index(&params.project)?;
 
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT);
     let offset = params.offset.unwrap_or(0);
@@ -132,7 +132,9 @@ pub async fn search_content(params: SearchContentParams) -> anyhow::Result<Value
         &exclude_set,
         &extra_excluded_dirs,
         file_glob.as_ref(),
-        language_filter.as_deref(),
+        language_filter
+            .as_deref()
+            .map(|exts| (exts, index.as_ref())),
     )?;
     files.sort();
 
@@ -445,7 +447,7 @@ pub(crate) fn collect_searchable_files(
     exclude_set: &GlobSet,
     extra_excluded_dirs: &std::collections::HashSet<String>,
     file_glob: Option<&globset::GlobMatcher>,
-    language_filter: Option<&[&str]>,
+    language_filter: Option<(&[&str], &crate::index::SymbolIndex)>,
 ) -> anyhow::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in WalkDir::new(root)
@@ -470,8 +472,8 @@ pub(crate) fn collect_searchable_files(
         {
             continue;
         }
-        if let Some(exts) = language_filter {
-            if !exts.contains(&ext) {
+        if let Some((exts, index)) = language_filter {
+            if !exts.contains(&index.effective_extension(path, ext)) {
                 continue;
             }
         }

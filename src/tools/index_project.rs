@@ -99,7 +99,8 @@ pub async fn index_project(mut params: IndexProjectParams) -> anyhow::Result<Val
     if cached_excludes_match && meta_path.exists() {
         if let Ok(meta) = load_meta(&meta_path) {
             if is_index_up_to_date(&canonical, &meta, &exclude) {
-                if let Ok(index) = crate::index::format::load_index(&index_path) {
+                if let Ok(mut index) = crate::index::format::load_index(&index_path) {
+                    meta.restore_compilation(&mut index);
                     let symbol_count = index.symbol_count();
                     let file_count = meta.source_file_count;
                     // Silently build the BM25 index if it is missing — this is the
@@ -168,6 +169,9 @@ pub async fn index_project(mut params: IndexProjectParams) -> anyhow::Result<Val
                         "embeddings": embed_status,
                         "elapsed_ms": start.elapsed().as_millis() as u64,
                     });
+                    if !meta.compilation_diagnostics.is_empty() {
+                        response["compilation_diagnostics"] = json!(meta.compilation_diagnostics);
+                    }
                     if let Some(ts) = embed_started_at {
                         response["embeddings_started_at"] = json!(ts);
                     }
@@ -478,6 +482,9 @@ async fn do_index_project(
         "elapsed_ms": elapsed,
         "embeddings": embed_status,
     });
+    if !meta.compilation_diagnostics.is_empty() {
+        response["compilation_diagnostics"] = json!(meta.compilation_diagnostics);
+    }
     if let Some(ts) = embed_started_at {
         response["embeddings_started_at"] = json!(ts);
     }
@@ -630,6 +637,13 @@ pub(crate) fn is_index_up_to_date(
         return false;
     }
 
+    let database = crate::indexer::compile_commands::Database::load(project_path);
+    if database.fingerprint_hex() != meta.compilation_fingerprint
+        || database.diagnostics != meta.compilation_diagnostics
+    {
+        return false;
+    }
+
     for (path_str, stored_mtime) in &meta.file_mtimes {
         let path = Path::new(path_str);
         if !is_regular_file(path) {
@@ -713,7 +727,11 @@ pub fn load_project_index(project: &str) -> anyhow::Result<Arc<SymbolIndex>> {
         .into());
     }
     let mut index = crate::index::format::load_index(&index_path)?;
-    index.revision = meta.map_or(0, |meta| meta.revision);
+    // Surface the persisted revision (issue #82); default 0 for pre-revision indexes.
+    if let Some(meta) = meta {
+        index.revision = meta.revision;
+        meta.restore_compilation(&mut index);
+    }
     let before = index.symbol_count();
     index.symbols.retain(|_, sym| {
         let Ok(Some(canonical_file)) = canonical_regular_file(sym.file.as_ref()) else {
@@ -1135,6 +1153,71 @@ mod tests {
             on_index_progress: None,
             on_phase3_progress: None,
         }
+    }
+
+    #[tokio::test]
+    async fn compilation_database_changes_invalidate_cached_classification() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let header = root.join("shared.h");
+        let database = root.join("compile_commands.json");
+        std::fs::write(&header, "struct Shared { int x; };").unwrap();
+        std::fs::write(root.join("lib.rs"), "fn unrelated() {}").unwrap();
+        let params = IndexProjectParams {
+            path: root.to_string_lossy().to_string(),
+            exclude: None,
+            force: Some(false),
+            max_files: None,
+            progress_token: None,
+            peer: None,
+            embed_config: None,
+            on_index_progress: None,
+            on_phase3_progress: None,
+        };
+        let run = || index_project(clone_params(&params));
+        let check = |language| {
+            let index = load_project_index(&params.path).unwrap();
+            assert_eq!(index.symbols[&index.by_file[&header][0]].language, language);
+            assert!(index
+                .symbols
+                .values()
+                .any(|s| s.name == "unrelated" && s.language == Language::Rust));
+        };
+        assert_eq!(run().await.unwrap()["status"], "indexed");
+        check(Language::C);
+        std::fs::write(
+            &database,
+            json!([
+                {"directory": ".", "file": "shared.h", "command": "cc @flags"},
+                {"directory": ".", "file": "shared.h", "command": "cc -xc++"},
+                {"directory": ".", "file": "shared.h", "command": "cc -xc"},
+                {"directory": ".", "file": "lib.rs", "command": "cc -xc"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        for status in ["indexed", "cached"] {
+            let result = run().await.unwrap();
+            assert_eq!(result["status"], status);
+            assert!(result["compilation_diagnostics"][0]
+                .as_str()
+                .unwrap()
+                .contains("entry 1"));
+            check(Language::Cpp);
+        }
+        let index = load_project_index(&params.path).unwrap();
+        assert_eq!(index.effective_extension(&header, "h"), "cpp");
+        std::fs::write(&database, "{").unwrap();
+        let result = run().await.unwrap();
+        assert_eq!(result["status"], "indexed");
+        assert!(result["compilation_diagnostics"][0]
+            .as_str()
+            .unwrap()
+            .contains("JSON array"));
+        check(Language::C);
+        std::fs::remove_file(database).unwrap();
+        assert_eq!(run().await.unwrap()["status"], "indexed");
+        check(Language::C);
     }
 
     #[tokio::test]

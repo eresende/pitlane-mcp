@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -10,7 +10,7 @@ use crate::index::SymbolIndex;
 use crate::indexer::language::{Symbol, SymbolId};
 
 /// Current persisted index metadata schema version.
-pub const INDEX_SCHEMA_VERSION: u32 = 9;
+pub const INDEX_SCHEMA_VERSION: u32 = 10;
 // Older indexes begin with the symbol count, which can equal the schema version.
 const INDEX_MAGIC: [u8; 4] = *b"PLIX";
 
@@ -21,6 +21,8 @@ struct IndexOnDisk {
     graph: NavigationGraph,
     c_family_files: HashSet<PathBuf>,
     project_root: PathBuf,
+    compilation_configurations:
+        BTreeMap<std::path::PathBuf, crate::indexer::compile_commands::Configuration>,
 }
 
 /// Metadata stored alongside the index
@@ -50,6 +52,12 @@ pub struct IndexMeta {
     /// the index: `.h` can produce different symbols under different rules.
     #[serde(default)]
     pub header_classification: u32,
+    #[serde(default)]
+    pub compilation_fingerprint: Option<String>,
+    #[serde(default)]
+    pub compilation_diagnostics: Vec<String>,
+    #[serde(default)]
+    pub compilation_languages: BTreeMap<std::path::PathBuf, bool>,
     /// C++ extraction rules can change independently of the binary schema.
     #[serde(default)]
     pub cpp_identity: u32,
@@ -124,6 +132,27 @@ impl IndexMeta {
         }
     }
 
+    pub(crate) fn record_compilation(&mut self, index: &SymbolIndex) {
+        self.compilation_fingerprint
+            .clone_from(&index.compilation_fingerprint);
+        self.compilation_diagnostics
+            .clone_from(&index.compilation_diagnostics);
+        self.compilation_languages
+            .clone_from(&index.compilation_languages);
+    }
+
+    pub(crate) fn restore_compilation(&self, index: &mut SymbolIndex) {
+        index
+            .compilation_fingerprint
+            .clone_from(&self.compilation_fingerprint);
+        index
+            .compilation_diagnostics
+            .clone_from(&self.compilation_diagnostics);
+        index
+            .compilation_languages
+            .clone_from(&self.compilation_languages);
+    }
+
     pub fn new(project_path: &Path) -> Self {
         Self {
             project_path: project_path.display().to_string(),
@@ -135,6 +164,9 @@ impl IndexMeta {
             effective_excludes: Vec::new(),
             revision: 0,
             header_classification: crate::indexer::HEADER_CLASSIFICATION_VERSION,
+            compilation_fingerprint: None,
+            compilation_diagnostics: Vec::new(),
+            compilation_languages: BTreeMap::new(),
             cpp_identity: crate::indexer::cpp::IDENTITY_VERSION,
             change_log: Vec::new(),
             repo_profile: RepoProfile::default(),
@@ -145,6 +177,7 @@ impl IndexMeta {
 pub fn build_index_meta(project_path: &Path, index: &SymbolIndex) -> IndexMeta {
     let mut meta = IndexMeta::new(project_path);
     meta.repo_profile = build_repo_profile(project_path, index);
+    meta.record_compilation(index);
     meta
 }
 
@@ -168,6 +201,7 @@ pub fn save_index(index: &SymbolIndex, index_path: &Path) -> anyhow::Result<()> 
     let on_disk = IndexOnDisk {
         symbols: index.symbols.clone(),
         graph: index.graph.clone(),
+        compilation_configurations: index.compilation_configurations.clone(),
         c_family_files: index.c_family_files.clone(),
         project_root: index.project_root.clone(),
     };
@@ -202,6 +236,7 @@ pub fn load_index(index_path: &Path) -> anyhow::Result<SymbolIndex> {
     let mut index = SymbolIndex {
         symbols: on_disk.symbols,
         graph: on_disk.graph,
+        compilation_configurations: on_disk.compilation_configurations,
         c_family_files: on_disk.c_family_files,
         project_root: on_disk.project_root,
         ..Default::default()

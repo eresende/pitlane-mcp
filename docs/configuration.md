@@ -25,6 +25,38 @@ export PITLANE_EXCLUDE_DIRS="vendor,generated,tmp"
 Tool-level `exclude` arguments remain available for project-specific glob
 patterns. They are combined with the built-in and process-wide exclusions.
 
+## C and C++ compilation databases
+
+Pitlane reads an optional `compile_commands.json` in the project root during
+indexing. It accepts an `arguments` array or a POSIX-style `command` string
+and treats both as data. It never runs the compiler or a shell. Relative
+working directories start at the database directory. Source and include paths
+are relative to each entry's working directory.
+
+The first valid entry for each file wins. An explicit `-x` overrides a
+`-std=` language hint. An explicit header language takes priority over
+inference from the translation units that include it. A shared `.h` file
+used by both C and C++ units uses the C++ grammar for its single symbol
+inventory. Cross-grammar references remain uncertain. Headers outside
+configured inclusion chains use the project's C++ extension evidence.
+A missing database preserves this heuristic. Invalid entries are skipped and reported
+in `compilation_diagnostics` by `index_project`, including on cached responses.
+The watcher refreshes affected files when the database changes. Index reuse
+checks a content fingerprint even when source files are unchanged.
+`analyze_changes` uses each snapshot's own database.
+
+Quoted includes search the including file's directory and then `-iquote`.
+Both quoted and angle-bracket includes search `-I`, `-isystem` and
+`-idirafter` in that order. Each group preserves its original order.
+Pitlane resolves only indexed project files and follows nested includes
+using the originating unit's paths. A shared directive may resolve to
+different headers in different units. Calls that depend on this distinction
+retain ambiguous candidates. Unconfigured units use the local and project
+root heuristic.
+
+The parser records `-D` and `-U` metadata. Flags and defines alone cannot implement preprocessing,
+template instantiation or compiler-grade semantic resolution.
+
 ## Embedding endpoint and transport
 
 Embeddings are enabled only when both `PITLANE_EMBED_URL` and

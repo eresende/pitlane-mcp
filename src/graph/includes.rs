@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -7,6 +7,7 @@ use tree_sitter::Tree;
 
 use super::normalize_path;
 use crate::index::SymbolIndex;
+use crate::indexer::compile_commands::Configuration;
 use crate::indexer::language::{Language, Symbol, SymbolKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +22,7 @@ pub struct Include {
     pub line: usize,
     pub evidence: String,
     pub kind: IncludeKind,
+    pub name: Option<String>,
     pub target: Option<PathBuf>,
     pub conditional: bool,
 }
@@ -47,7 +49,11 @@ pub(super) fn trees(
                 .and_then(|id| index.symbols.get(id))
                 .map(|symbol| &symbol.language)
                 .unwrap_or_else(|| {
-                    if path.extension().is_some_and(|ext| ext == "c") {
+                    let ext = path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .unwrap_or_default();
+                    if index.effective_extension(path, ext) == "c" {
                         &Language::C
                     } else {
                         &Language::Cpp
@@ -66,7 +72,7 @@ fn is_unit(path: &Path) -> bool {
     )
 }
 
-fn parse(index: &SymbolIndex, path: &Path, source: &str, tree: &Tree) -> File {
+fn parse(source: &str, tree: &Tree) -> File {
     let mut file = File::default();
     let root = tree.root_node();
     let mut stack = vec![(root, false)];
@@ -94,19 +100,12 @@ fn parse(index: &SymbolIndex, path: &Path, source: &str, tree: &Tree) -> File {
                 }
                 _ => (IncludeKind::Macro, None),
             };
-            let target = name.and_then(|name| {
-                let local = path.parent().filter(|_| kind == IncludeKind::Quoted);
-                local
-                    .into_iter()
-                    .chain(std::iter::once(index.project_root.as_path()))
-                    .map(|dir| normalize_path(&dir.join(name)))
-                    .find(|candidate| index.c_family_files.contains(candidate))
-            });
             file.includes.push(Include {
                 line: node.start_position().row + 1,
                 evidence: source[node.byte_range()].trim_end().to_owned(),
                 kind,
-                target,
+                name: name.map(str::to_owned),
+                target: None,
                 conditional,
             });
             continue;
@@ -116,6 +115,111 @@ fn parse(index: &SymbolIndex, path: &Path, source: &str, tree: &Tree) -> File {
     }
     file.includes.sort_by_key(|include| include.line);
     file
+}
+
+impl Include {
+    fn resolve(
+        &self,
+        from: &Path,
+        configuration: &Configuration,
+        files: &HashSet<PathBuf>,
+    ) -> Option<PathBuf> {
+        configuration.resolve_include(
+            from,
+            self.name.as_deref()?,
+            self.kind == IncludeKind::Quoted,
+            files,
+        )
+    }
+
+    fn heuristic_target(&self, index: &SymbolIndex, from: &Path) -> Option<PathBuf> {
+        let name = self.name.as_deref()?;
+        let local = from.parent().filter(|_| self.kind == IncludeKind::Quoted);
+        local
+            .into_iter()
+            .chain(std::iter::once(index.project_root.as_path()))
+            .map(|dir| normalize_path(&dir.join(name)))
+            .find(|candidate| index.c_family_files.contains(candidate))
+    }
+}
+
+/// Resolve an inclusion chain using one unit's search paths throughout.
+fn configured_closure(
+    unit: &Path,
+    configuration: &Configuration,
+    eligible: &HashSet<PathBuf>,
+    mut visit: impl FnMut(&Path, &Configuration, &HashSet<PathBuf>, &mut Vec<PathBuf>) -> bool,
+) -> Closure {
+    let mut closure = Closure::default();
+    let mut pending = vec![unit.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if closure.files.insert(path.clone()) {
+            closure.incomplete |= visit(&path, configuration, eligible, &mut pending);
+        }
+    }
+    closure
+}
+
+/// Follow a unit's literal includes before choosing the grammar for ambiguous
+/// headers. The provider may be a revision snapshot. Each file's directives are
+/// extracted once, while path lookup is repeated under each unit's configuration.
+pub(crate) fn infer_headers(
+    files: &[PathBuf],
+    configurations: &BTreeMap<PathBuf, Configuration>,
+    languages: &mut BTreeMap<PathBuf, bool>,
+    source: impl Fn(&Path) -> Option<String>,
+) {
+    if configurations.is_empty() {
+        return;
+    }
+    let eligible: HashSet<_> = files
+        .iter()
+        .filter(|path| crate::indexer::is_c_family_file(path))
+        .cloned()
+        .collect();
+    let mut directives = HashMap::new();
+    for (unit, configuration) in configurations {
+        if !is_unit(unit) {
+            continue;
+        }
+        let Some(cpp) = configuration.is_cpp().or_else(|| {
+            crate::indexer::c_family_is_cpp(unit.extension()?.to_str()?, [] as [&str; 0])
+        }) else {
+            continue;
+        };
+        let closure = configured_closure(
+            unit,
+            configuration,
+            &eligible,
+            |path, config, eligible, pending| {
+                let includes = directives.entry(path.to_owned()).or_insert_with(|| {
+                    source(path)
+                        .and_then(|text| {
+                            let tree = super::cpp::parse(&text, &Language::Cpp)?;
+                            Some(parse(&text, &tree).includes)
+                        })
+                        .unwrap_or_default()
+                });
+                pending.extend(
+                    includes
+                        .iter()
+                        .filter_map(|include| include.resolve(path, config, eligible)),
+                );
+                false
+            },
+        );
+        for path in closure.files {
+            if path.extension().is_some_and(|ext| ext == "h")
+                && configurations
+                    .get(&path)
+                    .is_none_or(|config| config.language.is_none())
+            {
+                // A shared header has one symbol inventory. Prefer the C++ grammar
+                // for mixed consumers and keep separate visibility per unit.
+                *languages.entry(path).or_default() |= cpp;
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -130,6 +234,9 @@ struct Closure {
 pub(super) struct Visibility {
     files: HashMap<PathBuf, File>,
     parents: HashMap<PathBuf, Vec<PathBuf>>,
+    configured_units: HashSet<PathBuf>,
+    configured_roots: HashMap<PathBuf, Vec<PathBuf>>,
+    configured_targets: HashMap<(PathBuf, usize), Option<PathBuf>>,
     closures: RefCell<HashMap<PathBuf, Closure>>,
     contexts: RefCell<HashMap<PathBuf, Vec<PathBuf>>>,
 }
@@ -142,8 +249,9 @@ impl Visibility {
     ) -> Self {
         let mut visibility = Self::default();
         for (path, tree) in trees {
-            let file = parse(index, path, &sources[path], tree);
-            for include in &file.includes {
+            let mut file = parse(&sources[path], tree);
+            for include in &mut file.includes {
+                include.target = include.heuristic_target(index, path);
                 if let Some(target) = &include.target {
                     visibility
                         .parents
@@ -154,10 +262,60 @@ impl Visibility {
             }
             visibility.files.insert(path.clone(), file);
         }
+        visibility.configure(index);
         visibility
     }
 
-    pub(super) fn into_evidence(self) -> HashMap<PathBuf, Vec<Include>> {
+    fn configure(&mut self, index: &SymbolIndex) {
+        for (unit, configuration) in &index.compilation_configurations {
+            if !is_unit(unit) {
+                continue;
+            }
+            self.configured_units.insert(unit.clone());
+            let closure = configured_closure(
+                unit,
+                configuration,
+                &index.c_family_files,
+                |path, config, eligible, pending| {
+                    if !is_unit(path) {
+                        self.configured_roots
+                            .entry(path.to_owned())
+                            .or_default()
+                            .push(unit.clone());
+                    }
+                    let Some(file) = self.files.get(path) else {
+                        return true;
+                    };
+                    let mut incomplete = file.incomplete;
+                    for (offset, include) in file.includes.iter().enumerate() {
+                        let target = include.resolve(path, config, eligible);
+                        incomplete |= include.conditional || target.is_none();
+                        if let Some(target) = &target {
+                            pending.push(target.clone());
+                        }
+                        // A shared directive has no unique target when units disagree.
+                        self.configured_targets
+                            .entry((path.to_owned(), offset))
+                            .and_modify(|previous| {
+                                if *previous != target {
+                                    *previous = None;
+                                }
+                            })
+                            .or_insert(target);
+                    }
+                    incomplete
+                },
+            );
+            self.closures.get_mut().insert(unit.clone(), closure);
+        }
+    }
+
+    pub(super) fn into_evidence(mut self) -> HashMap<PathBuf, Vec<Include>> {
+        for ((path, offset), target) in self.configured_targets {
+            if let Some(file) = self.files.get_mut(&path) {
+                file.includes[offset].target = target;
+            }
+        }
         self.files
             .into_iter()
             .filter(|(_, file)| !file.includes.is_empty())
@@ -171,13 +329,15 @@ impl Visibility {
         }
         let mut seen = HashSet::new();
         let mut pending = vec![path];
-        let mut roots = Vec::new();
+        let mut roots = self.configured_roots.get(path).cloned().unwrap_or_default();
         while let Some(current) = pending.pop() {
             if !seen.insert(current) {
                 continue;
             }
             if is_unit(current) {
-                roots.push(current.to_owned());
+                if !self.configured_units.contains(current) {
+                    roots.push(current.to_owned());
+                }
             } else if let Some(parents) = self.parents.get(current) {
                 pending.extend(parents.iter().map(PathBuf::as_path));
             }
@@ -248,6 +408,7 @@ impl Visibility {
                 .count();
             if count > 0 {
                 incomplete |= count != visible.len()
+                    || candidate.language != caller.language
                     || self.conditional(candidate, candidate.byte_start)
                     || (roots.is_empty() && candidate.file != caller.file);
             }

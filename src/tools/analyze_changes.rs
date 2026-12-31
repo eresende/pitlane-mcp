@@ -198,23 +198,29 @@ fn snapshot_index(
     // committed C-only revision are parsed. Exclusions are applied so a
     // vendored file cannot flip the classification either.
     let extra = indexer::extra_excluded_dir_names();
-    let present_extensions: Vec<String> = {
-        let mut exts: Vec<String> = Vec::new();
-        for relative in snapshot.files.keys() {
-            if indexer::path_is_excluded(&root.join(relative), root, excludes, &extra) {
-                continue;
-            }
-            if let Some(ext) = relative.extension().and_then(|e| e.to_str()) {
-                exts.push(ext.to_string());
-            }
-        }
-        exts.sort();
-        exts.dedup();
-        exts
-    };
-    let extra = indexer::extra_excluded_dir_names();
+    let files: Vec<_> = snapshot
+        .files
+        .keys()
+        .map(|relative| root.join(relative))
+        .filter(|path| !indexer::path_is_excluded(path, root, excludes, &extra))
+        .collect();
+    let database = snapshot
+        .files
+        .get(Path::new("compile_commands.json"))
+        .map(|bytes| indexer::compile_commands::Database::from_snapshot(root, bytes))
+        .unwrap_or_default();
+    let classification = indexer::Classification::with_source(database, &files, |path| {
+        let bytes = snapshot.files.get(path.strip_prefix(root).ok()?)?;
+        Some(String::from_utf8_lossy(bytes).into_owned())
+    });
     let mut index = SymbolIndex::new();
     index.project_root = root.to_path_buf();
+    classification.record(&mut index);
+    for diagnostic in &index.compilation_diagnostics {
+        snapshot
+            .omissions
+            .push(json!({"file": "compile_commands.json", "reason": diagnostic}));
+    }
     for (relative, source) in &snapshot.files {
         let absolute = root.join(relative);
         let ext = relative.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -226,7 +232,7 @@ fn snapshot_index(
         }
         // Headers are language-neutral: pick the C/C++ parser and grammar
         // from project evidence instead of letting `.h` always mean C.
-        let c_family = indexer::c_family_is_cpp(ext, &present_extensions);
+        let c_family = classification.is_cpp(&absolute, ext);
         let lookup_ext = match c_family {
             Some(true) => "cpp",
             Some(false) => "c",
@@ -234,7 +240,7 @@ fn snapshot_index(
         };
         let Some(parser) = registry
             .iter()
-            .find(|p| p.extensions().contains(&lookup_ext) || p.extensions().contains(&ext))
+            .find(|p| p.extensions().contains(&lookup_ext))
         else {
             continue;
         };

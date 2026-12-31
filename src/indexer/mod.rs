@@ -1,6 +1,7 @@
 pub mod bash;
 pub mod c;
 mod c_family;
+pub mod compile_commands;
 pub mod cpp;
 pub mod csharp;
 pub mod go;
@@ -21,7 +22,7 @@ pub mod swift;
 pub mod typescript;
 pub mod zig;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -32,7 +33,63 @@ use walkdir::WalkDir;
 
 use crate::index::SymbolIndex;
 use crate::path_policy::{read_regular_file, regular_file_metadata};
+use compile_commands::{Configuration, Database};
 use language::LanguageParser;
+
+pub(crate) struct Classification {
+    extensions: Vec<String>,
+    languages: BTreeMap<PathBuf, bool>,
+    configurations: BTreeMap<PathBuf, Configuration>,
+    database: Database,
+}
+
+impl Classification {
+    pub(crate) fn new(database: Database, files: &[PathBuf]) -> Self {
+        Self::with_source(database, files, |path| {
+            crate::graph::read_file_source(path).ok()
+        })
+    }
+
+    pub(crate) fn with_source(
+        database: Database,
+        files: &[PathBuf],
+        source: impl Fn(&Path) -> Option<String>,
+    ) -> Self {
+        let configurations = database.select(files);
+        let mut languages = configurations
+            .iter()
+            .filter_map(|(path, config)| Some((path.clone(), config.is_cpp()?)))
+            .collect();
+        crate::graph::includes::infer_headers(files, &configurations, &mut languages, source);
+        Self {
+            extensions: file_extensions(files),
+            languages,
+            configurations,
+            database,
+        }
+    }
+
+    pub(crate) fn is_cpp(&self, path: &Path, ext: &str) -> Option<bool> {
+        self.languages
+            .get(path)
+            .copied()
+            .or_else(|| c_family_is_cpp(ext, &self.extensions))
+    }
+
+    pub(crate) fn record(&self, index: &mut SymbolIndex) {
+        // An unrelated watcher batch has no C/C++ inputs to reclassify.
+        if !self.extensions.is_empty() || self.database.entries.is_empty() {
+            index.compilation_languages.clone_from(&self.languages);
+            index
+                .compilation_configurations
+                .clone_from(&self.configurations);
+        }
+        index.compilation_fingerprint = self.database.fingerprint_hex();
+        index
+            .compilation_diagnostics
+            .clone_from(&self.database.diagnostics);
+    }
+}
 
 /// Files larger than this are skipped to avoid memory exhaustion and parser hangs.
 pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB
@@ -127,7 +184,7 @@ impl Indexer {
             .into());
         }
 
-        let present_extensions = file_extensions(&eligible);
+        let classification = Classification::new(Database::load(root), &eligible);
         let total_files = eligible.len();
 
         // Notify: Phase 1 complete — we now know the total file count.
@@ -161,7 +218,7 @@ impl Indexer {
                 .par_iter()
                 .filter_map(|path| {
                     let result = self
-                        .parse_file_with_extensions(path, root, &present_extensions)
+                        .parse_file_with_classification(path, root, &classification)
                         .ok();
                     if let Some(cb) = on_progress {
                         let prev = completed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -180,6 +237,7 @@ impl Indexer {
 
         // Phase 3 — insert symbols into the index (sequential: SymbolIndex is &mut).
         let mut index = SymbolIndex::new();
+        classification.record(&mut index);
         index.project_root = root.to_path_buf();
         index.c_family_files.extend(
             eligible
@@ -236,20 +294,47 @@ impl Indexer {
         root: &Path,
         index: &mut SymbolIndex,
     ) -> anyhow::Result<()> {
-        let present_extensions = if file_path.extension().and_then(|e| e.to_str()) == Some("h") {
-            project_extensions(root)
+        let path = if file_path.is_absolute() {
+            file_path.to_owned()
         } else {
-            Vec::new()
+            root.join(file_path)
         };
-        self.reindex_file_with_extensions(file_path, root, index, &present_extensions)
+        let database = Database::load(root);
+        let files = if database.entries.is_empty() || !is_c_family_file(&path) {
+            vec![path.clone()]
+        } else {
+            let excludes = Self::build_exclude_set(&default_index_exclude_patterns(root))?;
+            eligible_files(root, &excludes, |ext| {
+                c_family_is_cpp(ext, [] as [&str; 0]).is_some()
+            })
+            .collect()
+        };
+        let mut classification = Classification::new(database, &files);
+        if path.extension().is_some_and(|ext| ext == "h")
+            && classification.database.entries.is_empty()
+        {
+            classification.extensions = project_extensions(root);
+        }
+        self.reindex_file_with_classification(&path, root, index, &classification)?;
+        index.compilation_languages.remove(&path);
+        index.compilation_configurations.remove(&path);
+        if path.exists() {
+            if let Some(language) = classification.languages.get(&path) {
+                index.compilation_languages.insert(path.clone(), *language);
+            }
+            if let Some(config) = classification.configurations.remove(&path) {
+                index.compilation_configurations.insert(path, config);
+            }
+        }
+        Ok(())
     }
 
-    fn reindex_file_with_extensions(
+    fn reindex_file_with_classification(
         &self,
         file_path: &Path,
         root: &Path,
         index: &mut SymbolIndex,
-        present_extensions: &[String],
+        classification: &Classification,
     ) -> anyhow::Result<()> {
         // Remove existing symbols for this file
         let abs_path = if file_path.is_absolute() {
@@ -262,7 +347,7 @@ impl Indexer {
 
         // Re-parse and insert
         if abs_path.exists() {
-            let symbols = self.parse_file_with_extensions(&abs_path, root, present_extensions)?;
+            let symbols = self.parse_file_with_classification(&abs_path, root, classification)?;
             if is_c_family_file(&abs_path) {
                 index.c_family_files.insert(abs_path.clone());
             }
@@ -288,72 +373,84 @@ impl Indexer {
             Ok(set) => set,
             Err(err) => {
                 warn!(%err, "invalid exclusion patterns; using no header evidence");
-                return self.reindex_files_with_extensions(paths, root, index, &[]);
+                let classification = Classification::new(Database::load(root), &[]);
+                return self.reindex_files_with_classification(paths, root, index, &classification);
             }
         };
         let mut paths = paths.clone();
-        let extensions =
+        let classification =
             Self::prepare_header_reclassification(&mut paths, root, &exclude_set, index);
-        self.reindex_files_with_extensions(&paths, root, index, &extensions);
+        self.reindex_files_with_classification(&paths, root, index, &classification);
     }
 
     /// Include every eligible header when a batch changes the project's C++
-    /// evidence. Headers that yielded zero symbols are absent from by_file.
+    /// evidence. A new compilation database can also change the grammar for
+    /// translation units. Files that yielded zero symbols are absent from by_file.
     pub(crate) fn prepare_header_reclassification(
         paths: &mut HashSet<PathBuf>,
         root: &Path,
         exclude_set: &GlobSet,
         index: &SymbolIndex,
-    ) -> Vec<String> {
+    ) -> Classification {
+        let database = Database::load(root);
+        let database_changed = database.fingerprint_hex() != index.compilation_fingerprint
+            || database.diagnostics != index.compilation_diagnostics;
         let mut evidence_touched = false;
         let mut header_touched = false;
         for ext in paths.iter().filter_map(|path| path.extension()?.to_str()) {
             evidence_touched |= CPP_EVIDENCE_EXTENSIONS.contains(&ext);
             header_touched |= C_FAMILY_HEADER_EXTENSIONS.contains(&ext);
         }
-        if !evidence_touched && !header_touched {
-            return Vec::new();
+        let build_context =
+            !database.entries.is_empty() && paths.iter().any(|path| is_c_family_file(path));
+        if !database_changed && !build_context && !evidence_touched && !header_touched {
+            return Classification::new(database, &[]);
         }
 
         let files: Vec<_> = eligible_files(root, exclude_set, |ext| {
-            CPP_EVIDENCE_EXTENSIONS.contains(&ext) || C_FAMILY_HEADER_EXTENSIONS.contains(&ext)
+            c_family_is_cpp(ext, [] as [&str; 0]).is_some()
         })
         .collect();
-        let extensions = file_extensions(&files);
-        if evidence_touched
-            && header_classification_is_cpp(index) != Some(has_cpp_evidence(&extensions))
+        let classification = Classification::new(database, &files);
+        if database_changed {
+            paths.extend(files);
+        } else if build_context
+            || (evidence_touched
+                && header_classification_is_cpp(index)
+                    != Some(has_cpp_evidence(&classification.extensions)))
         {
             paths.extend(
                 files
                     .into_iter()
-                    .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("h")),
+                    .filter(|path| path.extension().is_some_and(|ext| ext == "h")),
             );
         }
-        extensions
+        classification
     }
 
-    pub(crate) fn reindex_files_with_extensions(
+    pub(crate) fn reindex_files_with_classification(
         &self,
         paths: &HashSet<PathBuf>,
         root: &Path,
         index: &mut SymbolIndex,
-        extensions: &[String],
+        classification: &Classification,
     ) {
+        classification.record(index);
         for path in paths {
-            if let Err(e) = self.reindex_file_with_extensions(path, root, index, extensions) {
+            if let Err(e) = self.reindex_file_with_classification(path, root, index, classification)
+            {
                 tracing::warn!(file = %path.display(), error = %e, "reindex_file failed");
             }
         }
         index.rebuild_navigation_graph();
     }
 
-    /// Parses one file, using `present_extensions` as project evidence for the
-    /// C/C++ header classification (see [`c_family_is_cpp`]).
-    fn parse_file_with_extensions(
+    /// Select the grammar and extractor from build context or project evidence.
+    fn parse_file_with_classification(
         &self,
         path: &Path,
         root: &Path,
-        present_extensions: &[String],
+        classification: &Classification,
     ) -> anyhow::Result<Vec<language::Symbol>> {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
@@ -364,11 +461,8 @@ impl Indexer {
             return Ok(vec![]);
         }
 
-        // Headers belong to the C/C++ family but not to one language: resolve
-        // the effective extension from project evidence before picking both the
-        // symbol extractor and the tree-sitter grammar, so a `.h` in a C++
-        // project is parsed and extracted as C++.
-        let effective_ext = match c_family_is_cpp(ext, present_extensions) {
+        // Keep the grammar and extractor in sync for ambiguous headers.
+        let effective_ext = match classification.is_cpp(path, ext) {
             Some(true) => "cpp",
             Some(false) => "c",
             None => ext,
@@ -510,7 +604,7 @@ pub const CPP_EVIDENCE_EXTENSIONS: &[&str] = &[
     "cpp", "cc", "cxx", "hpp", "hxx", "hh", "ipp", "tpp", "inl", "cu", "cuh",
 ];
 
-fn is_c_family_file(path: &Path) -> bool {
+pub(crate) fn is_c_family_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {
@@ -763,7 +857,7 @@ pub fn project_extensions(root: &Path) -> Vec<String> {
 /// because the same file can yield different symbols for `.h`.
 ///
 /// Bump this whenever header classification changes.
-pub const HEADER_CLASSIFICATION_VERSION: u32 = 2;
+pub const HEADER_CLASSIFICATION_VERSION: u32 = 3;
 
 /// The C/C++ header classification an index was built with, inferred from the
 /// language its indexed `.h` symbols carry. `None` means the index has no
