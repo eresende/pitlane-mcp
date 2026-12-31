@@ -6,7 +6,7 @@ here before tagging, then use the same text for the GitHub release description.
 
 ## Upcoming release
 
-- None.
+- [v0.19.0](v0.19.0.md) — C/C++ declaration links, include-aware navigation and compilation databases.
 
 ## Published releases
 
