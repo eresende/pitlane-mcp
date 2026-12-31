@@ -10,15 +10,16 @@ use serde_json::Value;
 
 // ── Representative OKF v0.2 bundle ─────────────────────────────────────────
 
+// The current documents omit an expiry so the fixture stays valid across dates.
 fn okf_bundle() -> Vec<(&'static str, &'static str)> {
     vec![
         (
             "metrics/income-statement.md",
-            "---\ntype: Metric\ntitle: Income statement (fiscal year)\ndescription: Headline income-statement figures for a fiscal year.\ntags: [finance, income-statement]\nstatus: stable\ngenerated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-20T22:53:05Z }\nverified: { by: human:ahormati, at: 2026-06-25T09:00:00Z }\nstale_after: 2026-12-31T00:00:00Z\nsources:\n  - id: fpa-handbook\n    resource: https://wiki.acme/finance/fpa-handbook\n    title: FP&A reporting handbook\n    author: team:finance-fpa\n---\n# Definition\n\nThe income statement reports [revenue](../computations/revenue.md) and\n[gross profit](../computations/profit.md) for a fiscal year, per the FP&A\nreporting handbook.[^fpa-handbook]\n\n[^fpa-handbook]: FP&A reporting handbook\n",
+            "---\ntype: Metric\ntitle: Income statement (fiscal year)\ndescription: Headline income-statement figures for a fiscal year.\ntags: [finance, income-statement]\nstatus: stable\ngenerated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-20T22:53:05Z }\nverified: { by: human:ahormati, at: 2026-06-25T09:00:00Z }\nsources:\n  - id: fpa-handbook\n    resource: https://wiki.acme/finance/fpa-handbook\n    title: FP&A reporting handbook\n    author: team:finance-fpa\n---\n# Definition\n\nThe income statement reports [revenue](../computations/revenue.md) and\n[gross profit](../computations/profit.md) for a fiscal year, per the FP&A\nreporting handbook.[^fpa-handbook]\n\n[^fpa-handbook]: FP&A reporting handbook\n",
         ),
         (
             "computations/revenue.md",
-            "---\ntype: Attested Computation\ntitle: Revenue for fiscal year\ndescription: Recognized revenue for a fiscal year, per Finance's definition.\ntags: [finance, revenue]\nstatus: stable\nruntime: bigquery\nexecutor:\n  resource: references/skills/run-on-bq.md\n  receipt: [job_id, executed_sql, result]\ngenerated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-28T14:00:00Z }\nverified: { by: human:ahormati, at: 2026-06-25T09:00:00Z }\nstale_after: 2026-12-31T00:00:00Z\n---\n# Computation\n\n    SELECT SUM(amount) AS revenue\n    FROM finance.recognized_revenue\n    WHERE fiscal_year = @year\n",
+            "---\ntype: Attested Computation\ntitle: Revenue for fiscal year\ndescription: Recognized revenue for a fiscal year, per Finance's definition.\ntags: [finance, revenue]\nstatus: stable\nruntime: bigquery\nexecutor:\n  resource: references/skills/run-on-bq.md\n  receipt: [job_id, executed_sql, result]\ngenerated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-28T14:00:00Z }\nverified: { by: human:ahormati, at: 2026-06-25T09:00:00Z }\n---\n# Computation\n\n    SELECT SUM(amount) AS revenue\n    FROM finance.recognized_revenue\n    WHERE fiscal_year = @year\n",
         ),
         (
             "computations/profit.md",
