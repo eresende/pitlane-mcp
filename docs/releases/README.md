@@ -6,12 +6,13 @@ here before tagging, then use the same text for the GitHub release description.
 
 ## Upcoming release
 
-- [v0.19.0](v0.19.0.md) — C/C++ declaration links, include-aware navigation and compilation databases.
+- None.
 
 ## Published releases
 
 | Version | Release title | Published (UTC) |
 | --- | --- | --- |
+| [v0.19.0](v0.19.0.md) | v0.19.0 | 2026-12-31 |
 | [v0.18.0](v0.18.0.md) | v0.18.0 | 2026-12-04 |
 | [v0.17.1](v0.17.1.md) | v0.17.1 | 2026-10-10 |
 | [v0.17.0](v0.17.0.md) | v0.17.0 | 2026-09-18 |
