@@ -1,11 +1,14 @@
+mod declarations;
+pub(super) use declarations::match_declarations;
+
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use tree_sitter::{Node, Parser};
 
 use super::{
-    finish_scan, CandidateIndex, DirectReference, EdgeResolution, ScanResult, UnresolvedCall,
-    AMBIGUOUS_CONFIDENCE_CAP,
+    finish_scan, CandidateIndex, DeclarationLink, DirectReference, EdgeResolution, ScanResult,
+    UnresolvedCall, AMBIGUOUS_CONFIDENCE_CAP,
 };
 use crate::index::SymbolIndex;
 use crate::indexer::language::{Language, Symbol, SymbolKind};
@@ -353,7 +356,9 @@ pub(super) fn resolve(
         }
         let mut matches = candidates.lookup(index, caller.language.clone(), site.name, "");
         matches.retain(|target| {
-            if target.file != caller.file && file_local(target) {
+            if target.file != caller.file
+                && (file_local(target) || candidates.file_local.contains(&target.id))
+            {
                 return false;
             }
             let target_scope = owner(target);
@@ -409,6 +414,19 @@ pub(super) fn resolve(
             unresolved.push(reason("virtual_dispatch"));
             continue;
         }
+        candidates.canonicalize(index, &mut matches);
+        if call && matches.len() == 1 {
+            let unresolved_reason = match candidates.declaration_links.get(&matches[0].id) {
+                Some(DeclarationLink::External) => Some("external_declaration"),
+                Some(DeclarationLink::Unsupported) => Some("unsupported_declaration"),
+                Some(DeclarationLink::Ambiguous) => Some("ambiguous_definition"),
+                _ => None,
+            };
+            if let Some(why) = unresolved_reason {
+                unresolved.push(reason(why));
+                continue;
+            }
+        }
         let ambiguous = matches.len() > 1;
         if call && ambiguous {
             unresolved.push(reason("ambiguous_overload"));
@@ -448,10 +466,11 @@ fn owner(symbol: &Symbol) -> &str {
 fn file_local(symbol: &Symbol) -> bool {
     symbol.qualified.contains("(anonymous namespace)")
         || (symbol.kind == SymbolKind::Function
-            && symbol
-                .signature
-                .as_deref()
-                .is_some_and(|text| text.split_whitespace().next() == Some("static")))
+            && symbol.signature.as_deref().is_some_and(|text| {
+                text.split('(')
+                    .next()
+                    .is_some_and(|prefix| prefix.split_whitespace().any(|token| token == "static"))
+            }))
 }
 
 fn evidence(site: &Site<'_>) -> String {
