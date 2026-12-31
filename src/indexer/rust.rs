@@ -140,6 +140,7 @@ fn extract_from_node(
                 let end_pos = node.end_position();
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name,
                     qualified,
@@ -165,6 +166,7 @@ fn extract_from_node(
                 let end_pos = node.end_position();
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name: name.clone(),
                     qualified: name,
@@ -189,6 +191,7 @@ fn extract_from_node(
                 let end_pos = node.end_position();
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name: name.clone(),
                     qualified: name,
@@ -213,6 +216,7 @@ fn extract_from_node(
                 let end_pos = node.end_position();
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name: name.clone(),
                     qualified: name,
@@ -245,6 +249,7 @@ fn extract_from_node(
                 .unwrap_or_else(|| "impl".to_string());
 
             symbols.push(Symbol {
+                role: crate::indexer::language::SymbolRole::Unknown,
                 id,
                 name,
                 qualified,
@@ -287,6 +292,7 @@ fn extract_from_node(
                 let end_pos = node.end_position();
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name: name.clone(),
                     qualified: name,
@@ -325,6 +331,7 @@ fn extract_from_node(
                 let end_pos = node.end_position();
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name: name.clone(),
                     qualified: name,
@@ -349,6 +356,7 @@ fn extract_from_node(
                 let end_pos = node.end_position();
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name: name.clone(),
                     qualified: name,
@@ -373,6 +381,7 @@ fn extract_from_node(
                 let end_pos = node.end_position();
 
                 symbols.push(Symbol {
+                    role: crate::indexer::language::SymbolRole::Unknown,
                     id,
                     name: name.clone(),
                     qualified: name,

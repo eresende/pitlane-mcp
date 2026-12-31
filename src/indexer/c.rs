@@ -1,8 +1,13 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tree_sitter::{Node, Tree};
 
-use crate::indexer::language::{make_symbol_id, Language, LanguageParser, Symbol, SymbolKind};
+use super::c_family::{declaration_signature, is_forward, is_function, occurrence_id};
+
+use crate::indexer::language::{
+    make_symbol_id, Language, LanguageParser, Symbol, SymbolKind, SymbolRole,
+};
 
 pub struct CParser;
 
@@ -18,6 +23,19 @@ impl LanguageParser for CParser {
     fn extract_symbols(&self, source: &[u8], tree: &Tree, path: &std::path::Path) -> Vec<Symbol> {
         let mut symbols = Vec::new();
         extract_from_node(source, tree.root_node(), path, &mut symbols);
+        let mut occurrences = HashMap::new();
+        for symbol in &mut symbols {
+            if symbol.role == SymbolRole::Declaration || symbol.kind == SymbolKind::Function {
+                symbol.id = occurrence_id(
+                    &mut occurrences,
+                    path,
+                    &symbol.qualified,
+                    &symbol.kind,
+                    symbol.role,
+                    symbol.signature.as_deref().unwrap_or_default(),
+                );
+            }
+        }
         symbols
     }
 }
@@ -27,6 +45,14 @@ fn node_text<'a>(source: &'a [u8], node: Node) -> &'a str {
 }
 
 fn get_signature(source: &[u8], node: Node) -> Option<String> {
+    if node.kind() == "function_definition" {
+        let body = node.child_by_field_name("body")?;
+        return Some(
+            String::from_utf8_lossy(&source[node.start_byte()..body.start_byte()])
+                .trim()
+                .to_owned(),
+        );
+    }
     let text = node_text(source, node);
     Some(text.lines().next()?.trim_end().to_string())
 }
@@ -37,6 +63,11 @@ fn declarator_name(source: &[u8], node: Node) -> Option<String> {
     match node.kind() {
         "identifier" | "field_identifier" | "type_identifier" => {
             Some(node_text(source, node).to_string())
+        }
+        "parenthesized_declarator" => {
+            let mut cursor = node.walk();
+            let inner = node.named_children(&mut cursor).find(|n| !n.is_extra())?;
+            declarator_name(source, inner)
         }
         _ => node
             .child_by_field_name("declarator")
@@ -54,10 +85,23 @@ fn push_symbol(
     symbols: &mut Vec<Symbol>,
 ) {
     let id = make_symbol_id(path, &qualified, &kind);
-    let signature = get_signature(source, node);
+    let role = if node.kind() == "declaration"
+        || (matches!(kind, SymbolKind::Struct | SymbolKind::Enum)
+            && node.child_by_field_name("body").is_none())
+    {
+        SymbolRole::Declaration
+    } else {
+        SymbolRole::Definition
+    };
+    let signature = if role == SymbolRole::Declaration && kind != SymbolKind::Function {
+        Some(node_text(source, node).trim().to_owned())
+    } else {
+        get_signature(source, node)
+    };
     let start_pos = node.start_position();
     let end_pos = node.end_position();
     symbols.push(Symbol {
+        role,
         id,
         name,
         qualified,
@@ -76,7 +120,10 @@ fn push_symbol(
 fn extract_from_node(source: &[u8], node: Node, path: &std::path::Path, symbols: &mut Vec<Symbol>) {
     match node.kind() {
         "function_definition" => {
-            if let Some(decl) = node.child_by_field_name("declarator") {
+            if let Some(decl) = node
+                .child_by_field_name("declarator")
+                .filter(|n| is_function(*n))
+            {
                 if let Some(name) = declarator_name(source, decl) {
                     push_symbol(
                         source,
@@ -91,41 +138,41 @@ fn extract_from_node(source: &[u8], node: Node, path: &std::path::Path, symbols:
             }
             // Don't recurse into function body
         }
-        "struct_specifier" => {
-            // Only extract named struct definitions (with a body)
-            if let (Some(name_node), Some(_body)) = (
-                node.child_by_field_name("name"),
-                node.child_by_field_name("body"),
-            ) {
-                let name = node_text(source, name_node).to_string();
-                push_symbol(
-                    source,
-                    node,
-                    path,
-                    name.clone(),
-                    name,
-                    SymbolKind::Struct,
-                    symbols,
-                );
+        "declaration" => {
+            if let Some(ty) = node.child_by_field_name("type") {
+                extract_from_node(source, ty, path, symbols);
             }
-            // Don't recurse into struct body
+            let mut cursor = node.walk();
+            for decl in node
+                .children_by_field_name("declarator", &mut cursor)
+                .filter(|n| is_function(*n))
+            {
+                if let Some(name) = declarator_name(source, decl) {
+                    push_symbol(
+                        source,
+                        node,
+                        path,
+                        name.clone(),
+                        name,
+                        SymbolKind::Function,
+                        symbols,
+                    );
+                    symbols.last_mut().unwrap().signature =
+                        Some(declaration_signature(source, node, decl));
+                }
+            }
         }
-        "enum_specifier" => {
-            // Only extract named enum definitions (with a body)
-            if let (Some(name_node), Some(_body)) = (
-                node.child_by_field_name("name"),
-                node.child_by_field_name("body"),
-            ) {
-                let name = node_text(source, name_node).to_string();
-                push_symbol(
-                    source,
-                    node,
-                    path,
-                    name.clone(),
-                    name,
-                    SymbolKind::Enum,
-                    symbols,
-                );
+        "struct_specifier" | "enum_specifier" => {
+            if node.child_by_field_name("body").is_some() || is_forward(node) {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    let name = node_text(source, name_node).to_owned();
+                    let kind = if node.kind() == "struct_specifier" {
+                        SymbolKind::Struct
+                    } else {
+                        SymbolKind::Enum
+                    };
+                    push_symbol(source, node, path, name.clone(), name, kind, symbols);
+                }
             }
         }
         "type_definition" => {
@@ -293,22 +340,57 @@ mod tests {
     }
 
     #[test]
-    fn test_signature_is_first_line() {
+    fn test_signature_is_complete_header() {
         let source = b"int add(\n    int a,\n    int b\n) {\n    return a + b;\n}";
         let symbols = parse_and_extract(source);
         assert_eq!(symbols.len(), 1);
         let sig = symbols[0].signature.as_deref().unwrap_or("");
-        assert_eq!(sig, "int add(");
+        assert_eq!(sig, "int add(\n    int a,\n    int b\n)");
     }
 
     #[test]
-    fn test_struct_without_body_not_extracted() {
-        // Forward declaration — no body, should not be extracted
-        let symbols = parse_and_extract(b"struct Opaque;");
-        assert!(
-            symbols.iter().all(|s| s.name != "Opaque"),
-            "forward declaration should not be extracted"
+    fn test_forward_declarations_and_prototypes() {
+        let symbols = parse_and_extract(
+            br#"struct Opaque;
+enum State;
+#ifdef API
+extern int read(
+    struct Opaque *item,
+    int (*callback)(int));
+#else
+extern int read(int);
+#endif
+int read(int) { return 0; }
+int (*callback)(int);
+int (*factory(void))(int);
+int first(void), second(int), (*variable)(int);
+struct Other *value;
+"#,
         );
+        let names: Vec<_> = symbols.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Opaque", "State", "read", "read", "read", "factory", "first", "second"]
+        );
+        assert_eq!(symbols[2].line_start, 4);
+        assert_eq!(symbols[2].line_end, 6);
+        assert_eq!(
+            symbols[2].signature.as_deref(),
+            Some("extern int read(\n    struct Opaque *item,\n    int (*callback)(int))")
+        );
+        assert_eq!(symbols[7].signature.as_deref(), Some("int second(int)"));
+        for (i, sym) in symbols.iter().enumerate() {
+            assert_eq!(sym.language, Language::C);
+            assert_eq!(
+                sym.role,
+                if i == 4 {
+                    SymbolRole::Definition
+                } else {
+                    SymbolRole::Declaration
+                }
+            );
+        }
+        assert_ne!(symbols[3].id, symbols[4].id);
     }
 
     #[test]

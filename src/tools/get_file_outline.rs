@@ -32,6 +32,7 @@ pub async fn get_file_outline(params: GetFileOutlineParams) -> anyhow::Result<Va
                                 "name": sym.name,
                                 "qualified": sym.qualified,
                                 "kind": sym.kind.to_string(),
+                                "role": sym.role,
                                 "line_start": sym.line_start,
                                 "line_end": sym.line_end,
                                 "signature": sym.signature,
@@ -52,6 +53,7 @@ pub async fn get_file_outline(params: GetFileOutlineParams) -> anyhow::Result<Va
                     "name": sym.name,
                     "qualified": sym.qualified,
                     "kind": sym.kind.to_string(),
+                    "role": sym.role,
                     "line_start": sym.line_start,
                     "line_end": sym.line_end,
                     "signature": sym.signature,
@@ -106,6 +108,30 @@ mod tests {
         .await
         .unwrap();
         project
+    }
+
+    #[tokio::test]
+    async fn header_outline_distinguishes_prototypes_from_definitions() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(
+            dir.path().join("api.hpp"),
+            "int read(\n    int id);\nint read(int id) { return id; }\n",
+        )
+        .unwrap();
+        let project = setup_project(&dir).await;
+        let outline = get_file_outline(GetFileOutlineParams {
+            project,
+            file_path: "api.hpp".to_owned(),
+        })
+        .await
+        .unwrap();
+        let symbols = &outline["symbols"];
+        assert_eq!(outline["count"], 2);
+        assert_eq!(symbols[0]["role"], "declaration");
+        assert_eq!(symbols[0]["signature"], "int read(\n    int id)");
+        assert_eq!(symbols[0]["line_end"], 2);
+        assert_eq!(symbols[1]["role"], "definition");
+        assert_ne!(symbols[0]["id"], symbols[1]["id"]);
     }
 
     #[tokio::test]
